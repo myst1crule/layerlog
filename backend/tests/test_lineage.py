@@ -7,7 +7,7 @@ import httpx
 from devtools import samples
 from devtools.fake_moonraker import Sim, create_app as create_fake
 from layerlog.config import Settings
-from layerlog.db import Database
+from layerlog.db import SCHEMA_VERSION, Database
 from layerlog.main import create_app
 from layerlog.models import Job, JobFilament, ModelFile
 from layerlog.parsers.gcode import parse_gcode_bytes
@@ -121,7 +121,7 @@ def test_schema_upgrade_from_v1(tmp_path):
         project_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(projects)")}
     assert {"object_bounds", "revision_key"} <= job_cols
     assert {"auto_created", "match_keys"} <= project_cols
-    assert db.kv_get("schema_version") == 2
+    assert db.kv_get("schema_version") == SCHEMA_VERSION
 
 
 # -- end to end --------------------------------------------------------------------------------------

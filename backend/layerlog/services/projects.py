@@ -227,6 +227,7 @@ class ProjectService:
             target.source_url = target.source_url or source.source_url
             target.tags = sorted(set(target.tags or []) | set(source.tags or []))
             target.auto_created = target.auto_created and source.auto_created
+            target.category_id = target.category_id or source.category_id
             target.updated_at = now()
             s.flush()
             s.delete(source)

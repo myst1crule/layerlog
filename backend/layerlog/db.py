@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 
 from sqlalchemy import create_engine, event, select
@@ -9,8 +10,13 @@ from sqlalchemy.orm import Session, sessionmaker
 from .models import Base, KeyValue
 
 log = logging.getLogger(__name__)
+_ADD_COLUMN = re.compile(r"^ALTER TABLE (\w+) ADD COLUMN (\w+)", re.I)
 
-SCHEMA_VERSION = 2
+
+def _columns(conn, table: str) -> set[str]:
+    return {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+
+SCHEMA_VERSION = 3
 
 # Ordered list of (version, [sql statements]) applied to databases older than that version.
 MIGRATIONS: list[tuple[int, list[str]]] = [
@@ -19,6 +25,12 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
         "ALTER TABLE jobs ADD COLUMN revision_key VARCHAR(100)",
         "ALTER TABLE projects ADD COLUMN auto_created BOOLEAN NOT NULL DEFAULT 0",
         "ALTER TABLE projects ADD COLUMN match_keys JSON",
+    ]),
+    (3, [  # the categories table itself is created by create_all()
+        "ALTER TABLE jobs ADD COLUMN category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL",
+        "ALTER TABLE projects ADD COLUMN category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL",
+        "CREATE INDEX IF NOT EXISTS ix_jobs_category_id ON jobs (category_id)",
+        "CREATE INDEX IF NOT EXISTS ix_projects_category_id ON projects (category_id)",
     ]),
 ]
 
@@ -57,8 +69,12 @@ class Database:
             for version, statements in MIGRATIONS:
                 if version > current:
                     log.info("Applying schema migration %s", version)
+                    conn = s.connection()
                     for stmt in statements:
-                        s.connection().exec_driver_sql(stmt)
+                        match = _ADD_COLUMN.match(stmt)
+                        if match and match.group(2) in _columns(conn, match.group(1)):
+                            continue  # already there (e.g. a re-run after an interrupted upgrade)
+                        conn.exec_driver_sql(stmt)
                     row.value = version
                     s.commit()
 

@@ -54,6 +54,18 @@ class Printer(Base):
     created_at: Mapped[float] = mapped_column(default=now)
 
 
+class Category(Base):
+    """A folder in the library. Categories nest: ``parent_id`` points at the containing one."""
+
+    __tablename__ = "categories"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id", ondelete="CASCADE"), index=True)
+    color: Mapped[str | None] = mapped_column(String(9))
+    created_at: Mapped[float] = mapped_column(default=now)
+
+
 class Project(Base):
     """Groups the model files (originals + edited versions) and the prints made from them."""
 
@@ -67,6 +79,8 @@ class Project(Base):
     inbox_key: Mapped[str | None] = mapped_column(String(200), index=True)
     # created automatically to group prints of a model that had no project yet
     auto_created: Mapped[bool] = mapped_column(default=False)
+    # library folder for the model; its prints inherit it unless they set their own
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id", ondelete="SET NULL"), index=True)
     # extra normalised names that identify this project (kept across renames and merges)
     match_keys: Mapped[list[str] | None] = mapped_column(default=list)
     created_at: Mapped[float] = mapped_column(default=now)
@@ -146,6 +160,8 @@ class Job(Base):
     object_bounds: Mapped[list[Any] | None]
     # identifies one sliced revision of a model: prints sharing it used identical settings + geometry
     revision_key: Mapped[str | None] = mapped_column(String(100))
+    # overrides the project's category for this one print (NULL = inherit)
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id", ondelete="SET NULL"), index=True)
     remote_metadata: Mapped[dict[str, Any] | None] = deferred(mapped_column(JSON))
     auxiliary_data: Mapped[list[Any] | None] = deferred(mapped_column(JSON))
 

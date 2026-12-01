@@ -10,7 +10,7 @@ from sqlalchemy import String, func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..context import AppContext
-from ..models import Job, ModelFile, Project
+from ..models import Category, Job, ModelFile, Project
 from ..services.lineage import project_history
 from ..services.projects import ROLES
 from ..util import MODEL_EXTENSIONS
@@ -33,6 +33,7 @@ class ProjectPatch(BaseModel):
     description: str | None = None
     source_url: str | None = Field(default=None, max_length=1000)
     tags: list[str] | None = None
+    category_id: int | None = None
 
 
 class MergeIn(BaseModel):
@@ -111,6 +112,8 @@ def update_project(project_id: int, body: ProjectPatch, s: Session = Depends(get
     if changes.get("name") and changes["name"].strip() != project.name:
         ctx.projects.rename(project, changes.pop("name").strip())
     changes.pop("name", None)
+    if changes.get("category_id") is not None and s.get(Category, changes["category_id"]) is None:
+        raise HTTPException(400, "unknown category")
     for key, value in changes.items():
         setattr(project, key, value)
     s.commit()

@@ -9,12 +9,13 @@ from sqlalchemy import exists, func, or_, select, true
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..context import AppContext
-from ..models import Attachment, Job, JobFilament, JobSettings, ModelFile, Project
+from ..models import Attachment, Category, Job, JobFilament, JobSettings, ModelFile, Project
 from ..parsers.settings import GROUP_ORDER, SUMMARY_FIELDS, summarize
 from ..services.jobs import FAILED_STATUSES
 from ..services.lineage import job_lineage
 from ..util import clean_setting, normalize_color
 from .deps import get_ctx, get_session, not_found
+from .library import Tree, tag_filter
 from .serialize import attachment_json, filament_json, job_brief, job_detail
 
 router = APIRouter(tags=["jobs"])
@@ -49,8 +50,12 @@ def _load_job(s: Session, job_id: int) -> Job:
 def _detail(s: Session, ctx: AppContext, job: Job) -> dict:
     settings = s.get(JobSettings, job.id)
     conn = ctx.printers.get(job.printer_id)
-    return job_detail(job, summarize(settings.config) if settings else [], settings is not None,
+    data = job_detail(job, summarize(settings.config) if settings else [], settings is not None,
                       bool(conn and conn.connection == "online"))
+    effective = data["effective_category_id"]
+    data["category"] = {"id": effective, "path": Tree(s).path(effective)} if effective else None
+    data["category_source"] = "print" if job.category_id else ("model" if effective else None)
+    return data
 
 
 @router.get("/jobs")
@@ -61,6 +66,7 @@ def list_jobs(
     result: str | None = Query(None, description="comma separated: success,failed,cancelled,printing"),
     q: str | None = None,
     tag: str | None = None,
+    category: str | None = Query(None, description="category id (includes sub-categories) or 'none'"),
     material: str | None = None,
     since: float | None = None,
     until: float | None = None,
@@ -82,8 +88,17 @@ def list_jobs(
         stmt = stmt.where(or_(Job.filename.ilike(like), Job.title.ilike(like), Job.notes.ilike(like),
                               Job.project.has(Project.name.ilike(like))))
     if tag:
-        tags = func.json_each(Job.tags).table_valued("value")
-        stmt = stmt.where(exists(select(1).select_from(tags).where(tags.c.value == tag)))
+        stmt = stmt.where(tag_filter(tag))
+    if category == "none":
+        stmt = stmt.where(Job.category_id.is_(None),
+                          or_(Job.project_id.is_(None), Job.project.has(Project.category_id.is_(None))))
+    elif category:
+        try:
+            ids = Tree(s).subtree(int(category))
+        except ValueError:
+            raise HTTPException(400, "category must be an id or 'none'") from None
+        stmt = stmt.where(or_(Job.category_id.in_(ids),
+                              Job.category_id.is_(None) & Job.project.has(Project.category_id.in_(ids))))
     if material:
         stmt = stmt.where(exists(select(1).where(JobFilament.job_id == Job.id,
                                                  func.lower(JobFilament.material) == material.lower())))
@@ -109,9 +124,13 @@ def list_jobs(
 
 @router.get("/jobs/facets")
 def job_facets(s: Session = Depends(get_session)):
-    tags = func.json_each(Job.tags).table_valued("value")
-    tag_rows = s.execute(select(tags.c.value, func.count()).select_from(Job).join(tags, true())
-                         .group_by(tags.c.value).order_by(func.count().desc())).all()
+    tag_counts: dict[str, int] = {}
+    for model in (Job, Project):
+        values = func.json_each(model.tags).table_valued("value")
+        for value, count in s.execute(select(values.c.value, func.count()).select_from(model).join(values, true())
+                                      .group_by(values.c.value)).all():
+            tag_counts[value] = tag_counts.get(value, 0) + count
+    tag_rows = sorted(tag_counts.items(), key=lambda kv: -kv[1])
     materials = s.execute(select(JobFilament.material, func.count(func.distinct(JobFilament.job_id)))
                           .where(JobFilament.material.is_not(None)).group_by(func.upper(JobFilament.material))
                           .order_by(func.count().desc())).all()
@@ -138,6 +157,7 @@ class JobPatch(BaseModel):
     failure_reason: str | None = Field(default=None, max_length=200)
     project_id: int | None = None
     project_file_id: int | None = None
+    category_id: int | None = None  # null = use the model's category
 
 
 @router.patch("/jobs/{job_id}")
@@ -166,6 +186,12 @@ def update_job(job_id: int, body: JobPatch, s: Session = Depends(get_session), c
         if mf is None or mf.project_id != target_project:
             raise HTTPException(400, "model file doesn't belong to the job's project")
         job.link_source = "manual"
+    if changes.get("category_id") is not None:
+        if s.get(Category, changes["category_id"]) is None:
+            raise HTTPException(400, "unknown category")
+        project = s.get(Project, changes.get("project_id", job.project_id)) if changes.get("project_id", job.project_id) else None
+        if project is not None and project.category_id == changes["category_id"]:
+            changes["category_id"] = None  # same as the model's: just inherit it
     for key, value in changes.items():
         setattr(job, key, value)
     s.commit()
