@@ -1,0 +1,6 @@
+# Build the image from this checkout instead of downloading it:
+#   docker compose -f docker-compose.yml -f compose.build.yaml up -d --build
+services:
+  layerlog:
+    build: .
+    image: layerlog:local
