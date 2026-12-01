@@ -1,0 +1,19 @@
+services:
+  layerlog:
+    build: .
+    image: layerlog:latest
+    container_name: layerlog
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      TZ: Etc/UTC                      # your timezone, e.g. America/Chicago (used for log timestamps)
+      LAYERLOG_INBOX_DIR: /inbox       # remove to disable the watched folder
+      # LAYERLOG_USERNAME: admin       # set both to require a login (HTTP basic auth)
+      # LAYERLOG_PASSWORD: change-me
+      # LAYERLOG_TIMELAPSE_WAIT_MINUTES: "30"
+    volumes:
+      - ./data:/data                   # database + archived files: back this up
+      - ./inbox:/inbox:ro              # point at your OrcaSlicer projects folder
+    # Printers addressed by mDNS names (voron.local) usually need host networking:
+    # network_mode: host
