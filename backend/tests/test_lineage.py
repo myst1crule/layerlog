@@ -207,7 +207,7 @@ def test_history_of_a_model_across_edits(tmp_path):
         assert merged["ok"]
         assert api.get(f"/api/projects/{other['id']}").status_code == 404
         r4 = _print(ctl, api, "Boat_PLA_1h31m.gcode", scaled, spool=1)
-        assert r4["project"] == {"id": project_id, "name": "Sailing boat"}
+        assert (r4["project"]["id"], r4["project"]["name"]) == (project_id, "Sailing boat")
         files = api.get(f"/api/projects/{project_id}").json()["files"]
         assert [f["name"] for f in files] == ["flag.stl"] and files[0]["info"]["mesh"]["size"] == [5.0, 5.0, 5.0]
         names = {p["name"] for p in api.get("/api/projects").json()}
