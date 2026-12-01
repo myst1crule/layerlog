@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, type ProjectBrief, type SystemInfo } from "../api";
 import { Icon } from "../components/Icon";
+import { PartsMeter } from "../components/Parts";
 import { Empty, ErrorBox, Loading, Modal, Thumb, useToast } from "../components/ui";
 import { relative } from "../format";
 import { useApi, useDebounced, useDocumentTitle } from "../hooks";
@@ -84,6 +85,7 @@ export default function ProjectsPage() {
                   <span className="grow" />
                   <span>{p.last_printed ? `printed ${relative(p.last_printed)}` : "never printed"}</span>
                 </div>
+                {p.parts_total ? <PartsMeter done={p.parts_done ?? 0} total={p.parts_total} /> : null}
               </div>
             </Link>
           ))}

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, type CategoryList, type ModelFile, type ProjectBrief, type ProjectDetail, type ProjectHistory } from "../api";
 import { CategorySelect } from "../components/CategorySelect";
 import { RevisionTimeline } from "../components/History";
+import { PartsPanel } from "../components/Parts";
 import { Icon } from "../components/Icon";
 import { JobCard } from "../components/JobCard";
 import { ModelViewer } from "../components/ModelViewer";
@@ -196,6 +197,8 @@ export default function ProjectDetailPage() {
         </div>
       </div>
       )}
+      <PartsPanel projectId={project.id} />
+
       <section className="section">
         <div className="section-head">
           <div>

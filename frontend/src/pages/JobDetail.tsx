@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, type Attachment, type CategoryList, type Facets, type Filament, type JobBrief, type JobDetail, type Lineage, type Printer, type ProjectBrief, type ProjectDetail } from "../api";
 import { ChangeList } from "../components/History";
+import { JobPartsPanel } from "../components/Parts";
 import { CategorySelect, categoryPath } from "../components/CategorySelect";
 import { Icon } from "../components/Icon";
 import { ModelViewer } from "../components/ModelViewer";
@@ -53,6 +54,7 @@ export default function JobDetailPage() {
           <FilamentPanel job={job} reload={reload} />
           <ReviewPanel job={job} patch={patch} />
           <ProjectPanel job={job} patch={patch} />
+          <JobPartsPanel jobId={job.id} projectId={job.project?.id ?? null} />
           {job.objects.length > 0 && (
             <div className="panel">
               <h2>Objects on the plate</h2>

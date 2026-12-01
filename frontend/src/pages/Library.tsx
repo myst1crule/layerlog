@@ -4,6 +4,7 @@ import { api, type Category, type CategoryList, type Folder, type JobBrief, type
 import { CategorySelect, categoryPath, descendants } from "../components/CategorySelect";
 import { Icon } from "../components/Icon";
 import { jobDuration } from "../components/JobCard";
+import { PartsMeter } from "../components/Parts";
 import { ConfirmButton, Empty, ErrorBox, FilamentDots, Loading, Modal, ResultBadge, Stars, TagInput, Thumb, useToast } from "../components/ui";
 import { date, grams, relative } from "../format";
 import { useApi, useDebounced, useDocumentTitle, useLocalStorage } from "../hooks";
@@ -763,6 +764,7 @@ function Tile({ item, index, selected, focused, dropping, showCategory, categori
           {itemName(item)}
         </div>
         <div className="lib-tile-meta">{itemMeta(item)}</div>
+        {item.kind === "model" && item.model.parts_total ? <PartsMeter done={item.model.parts_done ?? 0} total={item.model.parts_total} compact /> : null}
         {showCategory && item.kind !== "folder" && (
           <div className="lib-tile-meta ellipsis">
             <Icon name="folder" size={11} /> {categoryPath(categories, item.kind === "model" ? item.model.category_id : item.print.effective_category_id) || "Uncategorized"}
@@ -923,6 +925,14 @@ function Preview({
           <dd>{m.last_printed ? relative(m.last_printed) : "never"}</dd>
           <dt>Folder</dt>
           <dd>{categoryPath(categories, m.category_id) || "Uncategorized"}</dd>
+          {m.parts_total ? (
+            <>
+              <dt>Parts</dt>
+              <dd>
+                <PartsMeter done={m.parts_done ?? 0} total={m.parts_total} />
+              </dd>
+            </>
+          ) : null}
         </dl>
         {m.tags.length > 0 && (
           <div className="row">

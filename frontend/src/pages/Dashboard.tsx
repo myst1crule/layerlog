@@ -1,10 +1,11 @@
 import { Link } from "react-router-dom";
-import type { JobBrief, Printer, Stats } from "../api";
+import type { Build, JobBrief, Printer, Stats } from "../api";
+import { PartsMeter } from "../components/Parts";
 import { Icon } from "../components/Icon";
 import { JobCard } from "../components/JobCard";
 import { PrinterCard } from "../components/PrinterCard";
 import { Empty, ErrorBox, Loading } from "../components/ui";
-import { grams, hours, percent } from "../format";
+import { grams, hours, percent, relative } from "../format";
 import { useApi, useDocumentTitle } from "../hooks";
 import { useLive } from "../live";
 
@@ -29,6 +30,7 @@ export default function Dashboard() {
   const recent = useApi<{ total: number; items: JobBrief[] }>("/jobs?limit=10", [live.jobsVersion]);
   const since = Math.floor(Date.now() / 1000 / 3600) * 3600 - THIRTY_DAYS;
   const stats = useApi<Stats>(`/stats?since=${since}`, [live.jobsVersion]);
+  const builds = useApi<Build[]>("/builds", [live.jobsVersion, live.projectsVersion]);
 
   if (printers.error) return <ErrorBox message={printers.error} onRetry={printers.reload} />;
   if (!printers.data) return <Loading />;
@@ -57,6 +59,25 @@ export default function Dashboard() {
           {printers.data.map((p) => (
             <PrinterCard key={p.id} name={p.name} status={live.printers[p.id] ?? p.status} lastPrint={p.stats.last_print} />
           ))}
+        </section>
+      )}
+
+      {builds.data && builds.data.length > 0 && (
+        <section className="section">
+          <div className="section-head">
+            <h2>Builds in progress</h2>
+          </div>
+          <div className="builds">
+            {builds.data.map((b) => (
+              <Link key={b.id} to={`/projects/${b.id}`} className="build-card card-link">
+                <span className="strong ellipsis">{b.name}</span>
+                <PartsMeter done={b.parts_done} total={b.parts_total} />
+                <span className="muted small">
+                  {b.parts_total - b.parts_done} left{b.last_printed ? ` · last print ${relative(b.last_printed)}` : ""}
+                </span>
+              </Link>
+            ))}
+          </div>
         </section>
       )}
 

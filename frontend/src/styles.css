@@ -2929,3 +2929,231 @@ button.chip {
     flex: 1;
   }
 }
+
+/* ---------------------------------------------------------------------------------------
+   Parts (multi-part models)
+   --------------------------------------------------------------------------------------- */
+.progress-success .progress-fill {
+  background: var(--good);
+}
+
+.parts-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.parts-empty > div:first-child {
+  max-width: 560px;
+}
+
+.parts-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.parts-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.parts-progress .progress {
+  height: 8px;
+}
+
+.parts-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.part-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto auto;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 4px;
+  border-top: 1px solid var(--border);
+}
+
+.parts-group .file-group-title + .part-row {
+  border-top: 0;
+}
+
+.part-row.status-done .part-main > .row .strong {
+  color: var(--text-2);
+}
+
+.part-check {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.part-check.tone-success {
+  background: var(--good-soft);
+  border-color: transparent;
+}
+
+.part-check.tone-accent {
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+
+.part-check.tone-warn {
+  border-color: color-mix(in srgb, var(--warning) 50%, var(--border));
+}
+
+.part-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.part-prints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.part-print {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+}
+
+.part-print.not-counted {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+.part-count {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 56px;
+}
+
+.part-mini,
+.parts-meter-bar {
+  display: block;
+  width: 56px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.part-mini > span,
+.parts-meter-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+}
+
+.part-mini > .complete,
+.parts-meter-bar > .complete {
+  background: var(--good);
+}
+
+.color-role {
+  font-size: 11px;
+  padding: 0 7px;
+}
+
+.role-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: transparent;
+}
+
+.parts-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.parts-meter.compact {
+  margin-top: 2px;
+}
+
+.parts-meter .parts-meter-bar {
+  width: 64px;
+}
+
+.builds {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.build-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.build-card:hover {
+  border-color: var(--border-strong);
+  color: inherit;
+}
+
+.build-card .parts-meter-bar {
+  flex: 1;
+  width: auto;
+  height: 6px;
+}
+
+.build-card .parts-meter {
+  width: 100%;
+}
+
+.job-parts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13.5px;
+}
+
+.job-parts-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 50vh;
+  overflow: auto;
+}
+
+.library-main .filters .search {
+  flex: 1 1 200px;
+  min-width: 180px;
+  max-width: 320px;
+}
+
+.library-main .filters .search .input {
+  width: 100%;
+}

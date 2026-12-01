@@ -189,6 +189,8 @@ export interface ProjectBrief {
   revision_count: number;
   auto_created: boolean;
   category_id: number | null;
+  parts_total?: number;
+  parts_done?: number;
   last_printed: number | null;
   thumbnail_url: string | null;
   created_at: number;
@@ -198,6 +200,55 @@ export interface ProjectBrief {
 export interface ProjectDetail extends ProjectBrief {
   files: ModelFile[];
   jobs: JobBrief[];
+}
+
+export interface PartPrint {
+  job_id: number;
+  quantity: number;
+  source: "auto" | "manual";
+  counted: boolean;
+  status: string;
+  outcome: string | null;
+  start_time: number;
+  title: string;
+}
+
+export interface Part {
+  id: number;
+  name: string;
+  quantity: number;
+  group: string | null;
+  color: string | null;
+  notes: string | null;
+  extra_count: number;
+  done: boolean;
+  printed: number;
+  status: "done" | "printing" | "partial" | "todo";
+  prints: PartPrint[];
+  file: { id: number; name: string; version: number; url: string; ext: string } | null;
+  file_name: string | null;
+  match_keys: string[];
+}
+
+export interface PartsResponse {
+  parts: Part[];
+  progress: { parts_total: number; parts_done: number; units_needed: number; units_printed: number };
+  suggestions: { files: number; objects: number };
+  created?: number;
+}
+
+export interface JobParts {
+  locked: boolean;
+  items: { part_id: number; name: string; group: string | null; color: string | null; needed: number; quantity: number; source: string }[];
+  available: { id: number; name: string; group: string | null }[];
+}
+
+export interface Build {
+  id: number;
+  name: string;
+  parts_total: number;
+  parts_done: number;
+  last_printed: number | null;
 }
 
 export interface CategoryRef {
@@ -417,6 +468,7 @@ export const api = {
   get: <T>(path: string) => request<T>("GET", path),
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, body ?? {}),
   patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
+  put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
   del: (path: string) => request<void>("DELETE", path),
   upload: <T>(path: string, form: FormData) => request<T>("POST", path, form),
 };

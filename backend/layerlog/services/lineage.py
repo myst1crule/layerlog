@@ -352,9 +352,11 @@ def _revision_id(job: Job) -> str:
 
 
 def _track_name(jobs: list[Job]) -> str:
+    from .parts import part_name  # display names without [a]_ prefixes / _x4 suffixes
+
     counter: Counter[str] = Counter()
     for job in jobs:
-        for obj in dict.fromkeys(object_stem(o) for o in job.objects or []):
+        for obj in dict.fromkeys(part_name(o) for o in job.objects or []):
             counter[obj] += 1
     if counter:
         names = [n for n, _ in counter.most_common(3)]

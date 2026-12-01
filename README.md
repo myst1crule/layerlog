@@ -22,6 +22,7 @@ For every print on every printer:
 | **Timelapse** | The video and preview frame from [moonraker-timelapse](https://github.com/mainsail-crew/moonraker-timelapse), copied once rendering finishes. |
 | **Finish snapshot** | A webcam still taken when the print ends. |
 | **Models** | Projects hold the **original** files (STL/3MF/OBJ/STEP as downloaded) and your **edited** versions (saved OrcaSlicer 3MF projects), with version history and a 3D preview in the browser. Prints are linked to the project, and to the version that existed when they started. |
+| **Multi-part models** | A parts checklist per model, with quantities, groups and color roles. Successful prints tick parts off automatically, counting every copy on the plate. A "Builds in progress" card on the dashboard shows what's left. See [Multi-part models](#multi-part-models). |
 | **Library** | A file browser for everything you've printed. Folders nest as deep as you like (Functional › Electronics), and models open like folders to show their prints. Drag items onto folders or select several and move or tag them at once. Filing a model files all its prints, including future reprints, and single prints can be filed somewhere else. Tags work on prints and models and can be renamed, merged or deleted everywhere at once. See [Library](#library). |
 | **Your notes** | Good/failed override, failure reason, 1–5 star rating, tags, free-form notes and photos. |
 | **Live status** | Progress, layer, ETA and temperatures for every printer, updated in real time. |
@@ -32,6 +33,10 @@ When you add a printer, Layerlog imports everything Moonraker's history already 
 includes G-code files and timelapses that still exist on the printer.
 
 ![Revision history of a model](docs/history.jpg)
+
+| Library | Parts checklist |
+|---|---|
+| ![Library](docs/library.jpg) | ![Parts](docs/parts.jpg) |
 
 | Print detail | Settings diff |
 |---|---|
@@ -147,6 +152,25 @@ or an inbox folder.
 
 The folder and tags of a print or model can also be changed from its own page, and **Print
 history** can be filtered by folder (sub-folders included) or tag.
+
+## Multi-part models
+
+For anything printed in pieces (a printer toolhead, an articulated figure, a case with a
+lid), a project can hold a **parts list**:
+
+- **Set it up in one click** from the project's model files (one part per STL/STEP/OBJ,
+  with folders becoming groups) or from the objects you've already printed. You can also
+  add parts by hand. Voron-style names are understood: `[a]_belt_clamp_x4.stl` is an
+  **Accent**-colored part needed **4** times (`[o]` = Opaque, `[c]` = Clear).
+- **Automatic progress:** every labelled object on a plate (one per copy) is matched to a
+  part by name, so a plate with four clamps credits four. Only successful prints count;
+  failed and cancelled ones show up struck through. This needs OrcaSlicer's "Label
+  objects". Without it, a print named after a single part still counts.
+- **Fix it by hand when needed:** set a print's parts yourself on its page (*Parts on this
+  plate → Edit*; *Back to automatic* undoes it), mark a part done, or add pieces printed
+  elsewhere.
+- **Where progress shows:** the project page (with a *Remaining only* filter), model tiles
+  in the Library and Projects, and **Builds in progress** on the dashboard.
 
 ## Model files and the inbox
 

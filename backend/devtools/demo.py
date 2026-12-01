@@ -48,6 +48,9 @@ def _make_inbox(inbox: Path) -> None:
         "gridfinity_bin_2x3": [("gridfinity_bin_2x3.3mf", samples.orca_3mf(object_name="gridfinity_bin_2x3.step",
                                                                            size=35, color="#3B82F6"))],
     }
+    projects["Voron toolhead"] = [
+        (f"originals/{group}/{name}", samples.stl_cube(25)) for group, name in TOOLHEAD_FILES
+    ]
     old = time.time() - 120 * 86400
     for project, files in projects.items():
         for rel, data in files:
@@ -56,6 +59,39 @@ def _make_inbox(inbox: Path) -> None:
             path.write_bytes(data)
             import os
             os.utime(path, (old, old))
+
+
+TOOLHEAD_FILES = [
+    ("Stealthburner", "[a]_main_body.stl"), ("Stealthburner", "[a]_front_cover.stl"),
+    ("Stealthburner", "rear_cover.stl"), ("Stealthburner", "[o]_led_carrier.stl"),
+    ("Clockwork2", "[a]_cw2_main_body.stl"), ("Clockwork2", "latch_x2.stl"), ("Clockwork2", "guidler.stl"),
+]
+
+
+def _objects(*names: tuple[str, int]) -> list[str]:
+    out = []
+    for index, (name, copies) in enumerate(names):
+        out += [f"{name}_id_{index}_copy_{c}" for c in range(copies)]
+    return out
+
+
+def _seed_build(sim: Sim) -> None:
+    """A multi-part print in progress: some plates done, one failed, parts still to go."""
+    now = time.time()
+    plates = [
+        ("Voron_toolhead_plate_1_ABS_2h10m.gcode", _objects(("[a]_main_body.stl", 1), ("rear_cover.stl", 1)), "completed", 5),
+        ("Voron_toolhead_plate_2_ABS_1h40m.gcode", _objects(("[a]_cw2_main_body.stl", 1), ("latch_x2.stl", 2)), "completed", 4),
+        ("Voron_toolhead_plate_3_ABS_55m.gcode", _objects(("[a]_front_cover.stl", 1)), "error", 3),
+        ("Voron_toolhead_plate_3_ABS_58m.gcode", _objects(("[a]_front_cover.stl", 1)), "completed", 2.8),
+    ]
+    for filename, objects, status, days_ago in plates:
+        start = now - days_ago * 86400
+        data = samples.orca_gcode(objects=objects, color="#DC2626", material="ABS", filament_profile="Polymaker ABS",
+                                  print_time=7200, filament_mm=9000, filament_g=27, footprint=(60, 45), height=40,
+                                  body_lines=40)
+        sim.add_file(filename, data, modified=start - 600)
+        job = sim.new_job(filename, start)
+        sim.finish_job(job, status, start + 7000, 1.0 if status == "completed" else 0.3)
 
 
 def _live_print_loop(sim: Sim, port: int) -> None:
@@ -80,7 +116,7 @@ def _organize(api: httpx.Client) -> None:
     """Put the demo models into folders and add a few tags, once the history import has run."""
     deadline = time.time() + 30
     projects: dict[str, int] = {}
-    while time.time() < deadline and len(projects) < 8:
+    while time.time() < deadline and len(projects) < 9:
         time.sleep(1)
         projects = {p["name"]: p["id"] for p in api.get("/projects").json()}
 
@@ -97,7 +133,7 @@ def _organize(api: httpx.Client) -> None:
     placement = {
         "3DBenchy": calibration, "Voron_Cube": calibration, "raspberry_pi_case": electronics,
         "gridfinity_bin_2x3": organizers, "cable clip x8": clips, "filament spool holder": printer_parts,
-        "planter low poly": decor,
+        "planter low poly": decor, "Voron toolhead": printer_parts,
     }
     for name, category in placement.items():
         if name in projects:
@@ -106,6 +142,8 @@ def _organize(api: httpx.Client) -> None:
     for name, values in tags.items():
         if name in projects:
             api.post("/library/tags", json={"projects": [projects[name]], "add": values})
+    if "Voron toolhead" in projects:
+        api.post(f"/projects/{projects['Voron toolhead']}/parts/generate", json={"source": "files"})
     best = [j["id"] for j in api.get("/jobs", params={"result": "success", "limit": 6}).json()["items"]]
     api.post("/library/tags", json={"jobs": best[:3], "add": ["favorite"]})
 
@@ -127,6 +165,8 @@ def main() -> None:
     for i, (name, port, count, seed) in enumerate(PRINTERS):
         sim = Sim(name, None if i < 2 else ["history", "file_manager", "webcam"])
         seed_demo(sim, count, seed)
+        if i == 0:
+            _seed_build(sim)
         _serve(create_fake(sim), port)
         sims.append((sim, port))
 
