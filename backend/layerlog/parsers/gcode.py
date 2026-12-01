@@ -34,6 +34,9 @@ _KV_COLON = re.compile(r"^;\s*([A-Za-z][A-Za-z0-9_ \[\]().\-]{0,80}?)\s*:\s*(.+)
 _THUMB_BEGIN = re.compile(r"^;\s*thumbnail(?:_(?P<fmt>PNG|JPG|QOI))?\s+begin\s+(?P<w>\d+)x(?P<h>\d+)\s+(?P<len>\d+)", re.I)
 _THUMB_END = re.compile(r"^;\s*thumbnail(?:_\w+)?\s+end", re.I)
 _EXCLUDE_DEFINE = re.compile(r"^EXCLUDE_OBJECT_DEFINE\s+NAME=('[^']*'|\"[^\"]*\"|\S+)", re.I)
+_EXCLUDE_CENTER = re.compile(r"\bCENTER=(-?[\d.]+),(-?[\d.]+)", re.I)
+_EXCLUDE_POLYGON = re.compile(r"\bPOLYGON=(\[.*\])", re.I)
+_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 _PRINTING_OBJECT = re.compile(r"^;\s*printing object\s+(.+?)\s*$", re.I)
 _CURA_MESH = re.compile(r"^;MESH:(.+)$")
 _ORCA_TIMES = re.compile(r"total estimated time:\s*([0-9dhms ]+)", re.I)
@@ -59,6 +62,12 @@ class GcodeInfo:
     header: dict[str, str] = field(default_factory=dict)
     thumbnails: list[Thumbnail] = field(default_factory=list)
     objects: list[str] = field(default_factory=list)
+    # footprint of each labelled object on the plate: {"name", "center": [x, y], "size": [w, d]}
+    object_bounds: list[dict] = field(default_factory=list)
+
+    @property
+    def max_z(self) -> float | None:
+        return to_float(self.header.get("max_z_height"))
 
     def best_thumbnail(self) -> Thumbnail | None:
         usable = [t for t in self.thumbnails if t.format in ("png", "jpg")]
@@ -109,7 +118,9 @@ class _Parser:
             if line[:21].upper() == "EXCLUDE_OBJECT_DEFINE":
                 match = _EXCLUDE_DEFINE.match(line)
                 if match:
-                    self._add_object(match.group(1).strip("'\""))
+                    name = match.group(1).strip("'\"")
+                    self._add_object(name)
+                    self._add_bounds(name, line)
             return
 
         if self.in_config:
@@ -162,6 +173,19 @@ class _Parser:
         if name and name not in self._objects_seen:
             self._objects_seen.add(name)
             self.info.objects.append(name)
+
+    def _add_bounds(self, name: str, line: str) -> None:
+        entry: dict = {"name": name, "center": None, "size": None}
+        center = _EXCLUDE_CENTER.search(line)
+        if center:
+            entry["center"] = [round(float(center.group(1)), 2), round(float(center.group(2)), 2)]
+        polygon = _EXCLUDE_POLYGON.search(line)
+        if polygon:
+            nums = [float(n) for n in _NUMBER.findall(polygon.group(1))]
+            xs, ys = nums[0::2], nums[1::2]
+            if xs and ys:
+                entry["size"] = [round(max(xs) - min(xs), 2), round(max(ys) - min(ys), 2)]
+        self.info.object_bounds.append(entry)
 
     def _finish_thumbnail(self) -> None:
         thumb, self.thumb = self.thumb, None

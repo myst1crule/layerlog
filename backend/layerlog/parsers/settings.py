@@ -91,11 +91,39 @@ def _bool_text(value: str) -> str:
     return {"0": "No", "1": "Yes", "false": "No", "true": "Yes"}.get(value.lower(), value)
 
 
+_BOOL_KEYS = {"enable_support", "support_material", "support_on_build_plate_only",
+              "support_material_buildplate_only", "enable_arc_fitting", "arc_fitting"}
+# key -> (group, label, unit) for every key the summary knows about
+SETTING_META: dict[str, tuple[str, str, str]] = {
+    key: (group, label, unit) for group, label, keys, unit in SUMMARY_FIELDS for key in keys
+}
+for _plate_key in _ORCA_PLATE_KEYS.values():
+    SETTING_META.setdefault(_plate_key, ("Temperature", "Bed", "°C"))
+    SETTING_META.setdefault(_plate_key + "_initial_layer", ("Temperature", "Bed (first layer)", "°C"))
+SUMMARY_ORDER = {key: i for i, key in enumerate(SETTING_META)}
+
+
+def format_setting(key: str, raw: Any) -> str:
+    """Display a raw setting value: collapse identical per-extruder values, add units."""
+    value = clean_setting(raw)
+    items = split_vector(raw)
+    if len(items) > 1 and len(set(items)) == 1:
+        value = clean_setting(items[0])
+    unit = SETTING_META.get(key, ("", "", ""))[2]
+    if key in _BOOL_KEYS:
+        value = _bool_text(value)
+    if unit and value and unit != "%" and value[-1:].isdigit():
+        value = f"{value} {unit}"
+    elif unit == "%" and value and value[-1:].isdigit():
+        value = f"{value}%"
+    return value
+
+
 def summarize(config: dict[str, Any]) -> list[dict[str, Any]]:
     if not config:
         return []
     rows: list[dict[str, Any]] = []
-    for group, label, keys, unit in SUMMARY_FIELDS:
+    for group, label, keys, _unit in SUMMARY_FIELDS:
         key, raw = _first(config, keys)
         if key is None and label == "Bed":
             key, raw = _orca_bed_temp(config, initial=False)
@@ -103,18 +131,7 @@ def summarize(config: dict[str, Any]) -> list[dict[str, Any]]:
             key, raw = _orca_bed_temp(config, initial=True)
         if key is None:
             continue
-        value = clean_setting(raw)
-        items = split_vector(raw)
-        if len(items) > 1 and len(set(items)) == 1:
-            value = clean_setting(items[0])
-        if key in ("enable_support", "support_material", "support_on_build_plate_only",
-                   "support_material_buildplate_only", "enable_arc_fitting", "arc_fitting"):
-            value = _bool_text(value)
-        if unit and value and unit not in ("%",) and value[-1:].isdigit():
-            value = f"{value} {unit}"
-        elif unit == "%" and value and value[-1:].isdigit():
-            value = f"{value}%"
-        rows.append({"group": group, "label": label, "key": key, "value": value})
+        rows.append({"group": group, "label": label, "key": key, "value": format_setting(key, raw)})
     return rows
 
 

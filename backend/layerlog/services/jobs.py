@@ -16,6 +16,7 @@ from ..models import Attachment, Job, JobFilament, JobSettings, Printer, RemoteF
 from ..moonraker.client import MoonrakerError, web_origin
 from ..parsers.gcode import GcodeInfo, parse_gcode_file, parse_gcode_stream
 from ..parsers.settings import filaments_from_slicer, spool_to_filament
+from .lineage import revision_key_from_gcode, revision_key_from_meta
 from ..util import basename, clean_setting, filament_grams, now, to_float
 
 if TYPE_CHECKING:
@@ -67,6 +68,8 @@ def apply_history_payload(job: Job, payload: dict[str, Any]) -> None:
     if meta.get("slicer") and not job.slicer:
         job.slicer = meta["slicer"]
         job.slicer_version = meta.get("slicer_version")
+    if meta and (not job.revision_key or job.revision_key.startswith("meta:")):
+        job.revision_key = revision_key_from_meta(meta)  # replaced by a precise key once the G-code is read
     aux = payload.get("auxiliary_data")
     if aux:
         job.auxiliary_data = aux
@@ -436,6 +439,9 @@ class JobService:
         job.printer_profile = clean_setting(cfg.get("printer_settings_id")) or job.printer_profile
         if info.objects:
             job.objects = info.objects
+        job.object_bounds = info.object_bounds
+        job.revision_key = revision_key_from_gcode(info)
+        job.object_height = job.object_height or info.max_z
         job.estimated_time = job.estimated_time or info.estimated_time
         job.layer_count = job.layer_count or info.layer_count
         job.layer_height = job.layer_height or to_float(cfg.get("layer_height"))

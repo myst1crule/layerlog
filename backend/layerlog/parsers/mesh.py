@@ -7,6 +7,7 @@ The browser previewer only needs triangles, and three.js' 3MF loader does not fo
 from __future__ import annotations
 
 import math
+import re
 import struct
 import zipfile
 from array import array
@@ -218,3 +219,46 @@ def _write_stl(dest: Path, instances, total: int) -> MeshStats:
     if lo[0] is math.inf:
         lo = hi = [0.0, 0.0, 0.0]
     return MeshStats(written, tuple(lo), tuple(hi))  # type: ignore[arg-type]
+
+
+_ASCII_VERTEX = re.compile(rb"vertex\s+(\S+)\s+(\S+)\s+(\S+)")
+
+
+def stl_stats(path: Path) -> MeshStats:
+    """Triangle count and bounding box of a binary or ASCII STL."""
+    size = path.stat().st_size
+    lo = [math.inf] * 3
+    hi = [-math.inf] * 3
+    with open(path, "rb") as fh:
+        head = fh.read(84)
+        count = struct.unpack("<I", head[80:84])[0] if len(head) == 84 else -1
+        if count >= 0 and 84 + count * 50 == size:
+            record = struct.Struct("<12fH")
+            remaining = count
+            while remaining:
+                n = min(remaining, 20000)
+                for values in record.iter_unpack(fh.read(n * 50)):
+                    for i in (3, 6, 9):
+                        for axis in range(3):
+                            v = values[i + axis]
+                            if v < lo[axis]:
+                                lo[axis] = v
+                            if v > hi[axis]:
+                                hi[axis] = v
+                remaining -= n
+            triangles = count
+        else:
+            fh.seek(0)
+            vertices = 0
+            for match in _ASCII_VERTEX.finditer(fh.read()):
+                vertices += 1
+                for axis in range(3):
+                    v = float(match.group(axis + 1))
+                    lo[axis] = min(lo[axis], v)
+                    hi[axis] = max(hi[axis], v)
+            if vertices == 0:
+                raise MeshError("not a valid STL file")
+            triangles = vertices // 3
+    if lo[0] is math.inf:
+        lo = hi = [0.0, 0.0, 0.0]
+    return MeshStats(triangles, tuple(lo), tuple(hi))  # type: ignore[arg-type]

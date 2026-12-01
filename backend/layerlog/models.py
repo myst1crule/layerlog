@@ -65,6 +65,10 @@ class Project(Base):
     source_url: Mapped[str | None] = mapped_column(String(1000))
     tags: Mapped[list[str]] = mapped_column(default=list)
     inbox_key: Mapped[str | None] = mapped_column(String(200), index=True)
+    # created automatically to group prints of a model that had no project yet
+    auto_created: Mapped[bool] = mapped_column(default=False)
+    # extra normalised names that identify this project (kept across renames and merges)
+    match_keys: Mapped[list[str] | None] = mapped_column(default=list)
     created_at: Mapped[float] = mapped_column(default=now)
     updated_at: Mapped[float] = mapped_column(default=now, onupdate=now)
 
@@ -139,6 +143,9 @@ class Job(Base):
     filament_profile: Mapped[str | None] = mapped_column(String(300))
     printer_profile: Mapped[str | None] = mapped_column(String(300))
     objects: Mapped[list[str]] = mapped_column(default=list)
+    object_bounds: Mapped[list[Any] | None]
+    # identifies one sliced revision of a model: prints sharing it used identical settings + geometry
+    revision_key: Mapped[str | None] = mapped_column(String(100))
     remote_metadata: Mapped[dict[str, Any] | None] = deferred(mapped_column(JSON))
     auxiliary_data: Mapped[list[Any] | None] = deferred(mapped_column(JSON))
 

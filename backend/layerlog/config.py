@@ -30,6 +30,7 @@ class Settings:
     auth_password: str | None
     timelapse_wait_minutes: float
     log_level: str
+    auto_projects: bool = True
 
     @property
     def db_path(self) -> Path:
@@ -61,4 +62,5 @@ def load_settings() -> Settings:
         auth_password=_env("PASSWORD"),
         timelapse_wait_minutes=_env_float("TIMELAPSE_WAIT_MINUTES", 30.0),
         log_level=(_env("LOG_LEVEL", "INFO") or "INFO").upper(),
+        auto_projects=(_env("AUTO_PROJECTS", "true") or "true").lower() not in ("0", "false", "no", "off"),
     )

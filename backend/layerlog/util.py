@@ -50,6 +50,58 @@ def object_key(name: str) -> str:
     return normalize_key(_OBJECT_SUFFIX.sub("", name.strip().strip("'\"")))
 
 
+def object_stem(name: str) -> str:
+    """Readable model name from an object label: ``Benchy.stl_id_0_copy_0`` -> ``Benchy``."""
+    return strip_extensions(_OBJECT_SUFFIX.sub("", name.strip().strip("'\"")))
+
+
+MATERIAL_TOKENS = {
+    "pla", "pla+", "plaplus", "petg", "pet", "pctg", "abs", "abs+", "asa", "tpu", "tpe", "pa", "pa6", "pa12",
+    "nylon", "pc", "pva", "bvoh", "hips", "pp", "pla-cf", "petg-cf", "pa-cf", "pa6-cf", "asa-cf", "abs-gf",
+    "pa-gf", "pet-cf", "pps", "pei", "peek",
+}
+GENERIC_STEMS = {"plate", "untitled", "print", "output", "model", "export", "project", "gcode", "newproject", "file"}
+_DURATION_TOKEN = re.compile(r"^(?=.*\d)(\d+d)?(\d+h)?(\d+m)?(\d+s)?$", re.I)
+_LAYER_TOKEN = re.compile(r"^0?\.\d+mm$", re.I)
+_NOZZLE_TOKEN = re.compile(r"^0?\.\d+n(ozzle)?$", re.I)
+_COPY_SUFFIX = re.compile(r"\s*\(\d+\)$")
+_TOKEN_SPLIT = re.compile(r"([_\- ]+)")
+
+
+def model_stem(filename: str, extra_noise: Iterable[str] = ()) -> str:
+    """The model's name with slicer-added suffixes removed.
+
+    Output names are usually ``{model}_{material}_{time}`` (OrcaSlicer) or
+    ``{model}_{layer}mm_{material}_{printer}_{time}`` (PrusaSlicer), so ``Benchy_PLA_1h2m``,
+    ``Benchy_PETG_58m`` and ``Benchy_0.2mm_PLA_MK4_1h2m`` all become ``Benchy``. Pass the
+    print's filament types / printer model as ``extra_noise`` to strip those too.
+    """
+    stem = _COPY_SUFFIX.sub("", display_stem(filename))
+    noise = {n.lower() for n in extra_noise if n}
+    tokens = _TOKEN_SPLIT.split(stem)
+    while len(tokens) > 1:
+        last = tokens[-1].lower()
+        if last == "" or _TOKEN_SPLIT.fullmatch(tokens[-1]):
+            tokens.pop()
+        elif (last in MATERIAL_TOKENS or last in noise or _DURATION_TOKEN.match(last)
+              or _LAYER_TOKEN.match(last) or _NOZZLE_TOKEN.match(last)):
+            tokens.pop()
+        elif last.isdigit() and len(tokens) >= 3 and tokens[-3].lower() == "plate":
+            del tokens[-3:]  # "..._plate_1"
+        else:
+            break
+    return "".join(tokens).strip("_- ") or stem
+
+
+def is_generic_stem(stem: str) -> bool:
+    key = normalize_key(stem)
+    return len(key) < 3 or key in GENERIC_STEMS or bool(re.fullmatch(r"(plate|untitled|print)\d*", key))
+
+
+def pretty_name(stem: str) -> str:
+    return re.sub(r"\s+", " ", stem.replace("_", " ")).strip()
+
+
 def name_variants(stem: str, max_trim: int = 3) -> list[str]:
     """Keys for a gcode stem with trailing ``_segments`` trimmed off.
 

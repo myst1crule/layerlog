@@ -78,7 +78,7 @@ class Sim:
             "estimated_time": info.estimated_time,
             "layer_height": to_float(cfg.get("layer_height")),
             "first_layer_height": to_float(cfg.get("initial_layer_print_height") or cfg.get("first_layer_height")),
-            "object_height": 30.0,
+            "object_height": info.max_z,
             "filament_total": sum(lengths) or None,
             "filament_weight_total": sum(grams) or None,
             "filament_type": cfg.get("filament_type"),

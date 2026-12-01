@@ -10,10 +10,17 @@ from .models import Base, KeyValue
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Ordered list of (version, [sql statements]) applied to databases older than that version.
-MIGRATIONS: list[tuple[int, list[str]]] = []
+MIGRATIONS: list[tuple[int, list[str]]] = [
+    (2, [
+        "ALTER TABLE jobs ADD COLUMN object_bounds JSON",
+        "ALTER TABLE jobs ADD COLUMN revision_key VARCHAR(100)",
+        "ALTER TABLE projects ADD COLUMN auto_created BOOLEAN NOT NULL DEFAULT 0",
+        "ALTER TABLE projects ADD COLUMN match_keys JSON",
+    ]),
+]
 
 
 class Database:

@@ -6,11 +6,12 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import String, func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..context import AppContext
 from ..models import Job, ModelFile, Project
+from ..services.lineage import project_history
 from ..services.projects import ROLES
 from ..util import MODEL_EXTENSIONS
 from .deps import get_ctx, get_session, not_found
@@ -34,6 +35,10 @@ class ProjectPatch(BaseModel):
     tags: list[str] | None = None
 
 
+class MergeIn(BaseModel):
+    into: int
+
+
 class ModelFilePatch(BaseModel):
     role: str | None = None
     notes: str | None = None
@@ -41,8 +46,9 @@ class ModelFilePatch(BaseModel):
 
 def _project_summaries(s: Session, projects: list[Project]) -> list[dict]:
     ids = [p.id for p in projects]
-    stats = {pid: (count, last) for pid, count, last in s.execute(
-        select(Job.project_id, func.count(Job.id), func.max(Job.start_time))
+    stats = {pid: (count, last, revisions) for pid, count, last, revisions in s.execute(
+        select(Job.project_id, func.count(Job.id), func.max(Job.start_time),
+               func.count(func.distinct(func.coalesce(Job.revision_key, func.cast(Job.id, String)))))
         .where(Job.project_id.in_(ids)).group_by(Job.project_id)).all()}
     latest_thumbs = dict(s.execute(
         select(Job.project_id, Job.thumbnail_file_id)
@@ -52,8 +58,8 @@ def _project_summaries(s: Session, projects: list[Project]) -> list[dict]:
     for p in projects:
         thumb = next((f.thumbnail_file_id for f in reversed(p.files) if f.thumbnail_file_id), None)
         thumb = thumb or latest_thumbs.get(p.id)
-        count, last = stats.get(p.id, (0, None))
-        out.append(project_brief(p, count, last, thumb))
+        count, last, revisions = stats.get(p.id, (0, None, 0))
+        out.append(project_brief(p, count, last, thumb, revisions))
     return out
 
 
@@ -102,11 +108,43 @@ def update_project(project_id: int, body: ProjectPatch, s: Session = Depends(get
     changes = body.model_dump(exclude_unset=True)
     if "tags" in changes:
         changes["tags"] = sorted({t.strip() for t in changes["tags"] or [] if t.strip()})
+    if changes.get("name") and changes["name"].strip() != project.name:
+        ctx.projects.rename(project, changes.pop("name").strip())
+    changes.pop("name", None)
     for key, value in changes.items():
         setattr(project, key, value)
     s.commit()
     ctx.bus.publish("projects_changed", {"project_id": project_id})
     return get_project(project_id, s)
+
+
+@router.get("/projects/{project_id}/history")
+def get_project_history(project_id: int, s: Session = Depends(get_session)):
+    """Prints of this project grouped into tracks and revisions, with what changed between them."""
+    if s.get(Project, project_id) is None:
+        raise not_found("Project not found")
+    history = project_history(s, project_id)
+    for track in history["tracks"]:
+        for rev in track["revisions"]:
+            rev["prints"] = [{**job_brief(p["job"]), "notes": p["job"].notes, "context": p["context"]}
+                             for p in rev["prints"]]
+            pf = rev.pop("project_file")
+            rev["project_file"] = {"id": pf.id, "name": pf.name, "version": pf.version} if pf else None
+    return history
+
+
+@router.post("/projects/{project_id}/merge")
+async def merge_project(project_id: int, body: MergeIn, ctx: AppContext = Depends(get_ctx)):
+    """Move every print and file of this project into another one (``into``) and delete this one."""
+    try:
+        await asyncio.to_thread(ctx.projects.merge, project_id, body.into)
+    except LookupError as exc:
+        raise not_found(str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    await asyncio.to_thread(ctx.projects.relink_recent)
+    ctx.bus.publish("projects_changed", {"project_id": body.into})
+    return {"ok": True, "project_id": body.into}
 
 
 @router.delete("/projects/{project_id}", status_code=204)

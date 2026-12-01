@@ -12,6 +12,7 @@ from ..context import AppContext
 from ..models import Attachment, Job, JobFilament, JobSettings, ModelFile, Project
 from ..parsers.settings import GROUP_ORDER, SUMMARY_FIELDS, summarize
 from ..services.jobs import FAILED_STATUSES
+from ..services.lineage import job_lineage
 from ..util import clean_setting, normalize_color
 from .deps import get_ctx, get_session, not_found
 from .serialize import attachment_json, filament_json, job_brief, job_detail
@@ -182,6 +183,19 @@ def delete_job(job_id: int, s: Session = Depends(get_session), ctx: AppContext =
     s.commit()
     ctx.store.collect_garbage(s)
     ctx.bus.publish("job_deleted", {"job_id": job_id})
+
+
+@router.get("/jobs/{job_id}/lineage")
+def get_job_lineage(job_id: int, s: Session = Depends(get_session)):
+    """Where this print sits in its model's history, and what changed since the previous print."""
+    try:
+        data = job_lineage(s, job_id)
+    except LookupError as exc:
+        raise not_found(str(exc)) from exc
+    for key in ("previous", "next"):
+        if data.get(key) is not None:
+            data[key] = job_brief(data[key])
+    return data
 
 
 @router.get("/jobs/{job_id}/settings")

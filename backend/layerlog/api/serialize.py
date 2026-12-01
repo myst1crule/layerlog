@@ -185,7 +185,8 @@ def printer_json(p: Printer, status: dict[str, Any], stats: dict[str, Any] | Non
     }
 
 
-def project_brief(p: Project, job_count: int, last_printed: float | None, thumbnail_id: int | None) -> dict[str, Any]:
+def project_brief(p: Project, job_count: int, last_printed: float | None, thumbnail_id: int | None,
+                  revision_count: int = 0) -> dict[str, Any]:
     originals = sum(1 for f in p.files if f.role == "original")
     edited = sum(1 for f in p.files if f.role == "edited")
     return {
@@ -198,6 +199,8 @@ def project_brief(p: Project, job_count: int, last_printed: float | None, thumbn
         "original_count": originals,
         "edited_count": edited,
         "job_count": job_count,
+        "revision_count": revision_count,
+        "auto_created": p.auto_created,
         "last_printed": last_printed,
         "thumbnail_url": file_url(thumbnail_id),
         "created_at": p.created_at,

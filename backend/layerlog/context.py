@@ -48,6 +48,9 @@ class AppContext:
         for leftover in self.settings.tmp_dir.glob("*"):
             leftover.unlink(missing_ok=True)
         self.bus.bind(asyncio.get_running_loop())
+        from .services.lineage import backfill
+
+        self.spawn(asyncio.to_thread(backfill, self), "lineage-backfill")
         await self.printers.start()
         if self.settings.inbox_dir:
             self.spawn(self.inbox.run(), "inbox")
