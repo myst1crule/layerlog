@@ -15,7 +15,8 @@ For every print on every printer:
 |---|---|
 | **G-code archive** | A compressed copy of the exact file, grabbed from Moonraker as the print starts. Deleting or re-slicing the file later doesn't matter. Identical files are stored once. |
 | **Print settings** | The full OrcaSlicer / Bambu Studio / PrusaSlicer / SuperSlicer config embedded in the G-code, plus a readable summary: layer height, walls, infill, speeds, temperatures, supports, brim and profiles. |
-| **Compare** | A side-by-side diff of the settings of any two prints, useful for "what did I change between the failed one and the good one?". |
+| **History across edits** | Every print of a model is kept in one timeline, split into **revisions**. Reprinting the same slice adds to the current revision; editing anything and slicing again starts a new one, which lists what changed: settings (layer height 0.2 → 0.16 mm, walls 2 → 3), the model (scaled to 110%, resized, taller, objects added or removed, a new version of the 3MF project), estimated time and filament, and which printer and spool were used. Each print page also shows the changes since the previous print of that model. See [History across edits](#history-across-edits). |
+| **Compare** | A side-by-side diff of the full settings of any two prints, useful for "what did I change between the failed one and the good one?". |
 | **Filament** | Material, color, brand and grams used for each extruder, from the slicer. Usage is scaled to what was actually extruded, so a print cancelled at 40% counts 40%. If you use **Spoolman** through Moonraker, the active spool is attached too, with its vendor, color, remaining weight and price. |
 | **Cost** | Material cost from the slicer's filament cost or the Spoolman spool price. |
 | **Timelapse** | The video and preview frame from [moonraker-timelapse](https://github.com/mainsail-crew/moonraker-timelapse), copied once rendering finishes. |
@@ -28,6 +29,8 @@ For every print on every printer:
 
 When you add a printer, Layerlog imports everything Moonraker's history already knows. That
 includes G-code files and timelapses that still exist on the printer.
+
+![Revision history of a model](docs/history.jpg)
 
 | Print detail | Settings diff |
 |---|---|
@@ -86,6 +89,38 @@ the normal way. Layerlog doesn't sit in between. A few settings make the records
 Slicer settings come from the G-code itself, which already contains Orca's full config.
 That means settings are recorded even if you never save the project.
 
+## History across edits
+
+Every print is filed under a **project**, one per thing you print. When a print doesn't
+match an existing project, Layerlog creates one, named after the G-code with the slicer's
+suffixes removed: `Benchy_PLA_1h2m.gcode`, `Benchy_PETG_58m.gcode` and
+`Benchy_0.2mm_PLA_MK4_1h2m.gcode` all go into "Benchy". When the file name is generic
+(`plate_1.gcode`), the object names inside the G-code are used instead. These projects are
+marked *auto*. Rename them, merge two that belong together (**Merge into…**), or add model
+files. Renamed and merged projects keep matching future prints under their old names.
+
+Inside a project:
+
+- **Revisions:** two prints are the same revision when they were sliced from identical
+  settings and geometry. The slice timestamp and where objects sat on the plate are
+  ignored, so re-slicing without edits or reprinting the same file doesn't create a new
+  revision.
+- **What changed:** each new revision lists the differences from the one before:
+  - setting changes, with readable labels and units
+  - model edits detected from the G-code itself: object footprints, height, uniform
+    scaling, objects or copies added or removed, a model re-exported as `part_v2.stl`
+  - the new version of your saved 3MF project, with its mesh size and triangle count
+  - a geometry change inferred from filament use when nothing else differs
+  - different printer or spool between prints of the same revision
+- **Tracks:** a multi-plate project (a printer build, say) keeps a separate timeline per
+  plate, since plates with no objects in common aren't edits of each other.
+- On a print's page, **Model history** shows "print 5 of 7, revision 3 of 4", the changes
+  since the previous print, and links to step through the prints or compare with the
+  previous revision.
+
+Set `LAYERLOG_AUTO_PROJECTS=false` to group only prints that match a project you created
+or an inbox folder.
+
 ## Model files and the inbox
 
 Set `LAYERLOG_INBOX_DIR` (the compose file sets `/inbox`) and Layerlog scans that folder
@@ -105,9 +140,10 @@ inbox/
 - A changed file with the same name becomes **version 2, 3…**. Older versions are kept.
 - You can also create projects and upload files in the web UI, change a file's role, and
   link or unlink prints by hand. Manual links are never overridden.
-- **Auto-linking** compares the G-code name with trailing `_PLA_1h2m`-style segments
-  removed, plus the object names, against project names, file names and the objects inside
-  each 3MF. Use **Printers → Re-match prints to projects** after reorganising.
+- **Matching** compares the G-code name with slicer suffixes such as `_PLA_1h2m` removed,
+  plus the object names, against project names, file names and the objects inside each
+  3MF. If the inbox gets a folder for a model that already has an auto-created project, that
+  project takes the folder's name. Use **Printers → Re-match prints to projects** after reorganising.
 
 ## Configuration
 
@@ -121,6 +157,7 @@ All optional, set as environment variables:
 | `LAYERLOG_USERNAME` / `LAYERLOG_PASSWORD` | (unset) | Set both to require a login (HTTP basic auth). Put Layerlog behind HTTPS if it's reachable from outside your LAN. |
 | `LAYERLOG_TIMELAPSE_WAIT_MINUTES` | `30` | How long to wait for a timelapse to finish rendering after a print |
 | `LAYERLOG_PORT` | `8000` | Listen port inside the container |
+| `LAYERLOG_AUTO_PROJECTS` | `true` | Create a project automatically for prints of a new model |
 | `LAYERLOG_LOG_LEVEL` | `INFO` | `DEBUG` for troubleshooting |
 
 Per-printer options (G-code archiving, timelapses, snapshots, a custom snapshot URL) are in

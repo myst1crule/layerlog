@@ -182,6 +182,8 @@ export interface ProjectBrief {
   original_count: number;
   edited_count: number;
   job_count: number;
+  revision_count: number;
+  auto_created: boolean;
   last_printed: number | null;
   thumbnail_url: string | null;
   created_at: number;
@@ -191,6 +193,78 @@ export interface ProjectBrief {
 export interface ProjectDetail extends ProjectBrief {
   files: ModelFile[];
   jobs: JobBrief[];
+}
+
+export interface Change {
+  kind: string;
+  text: string;
+  before?: string;
+  after?: string;
+}
+
+export interface SettingChange {
+  key: string;
+  label: string;
+  group: string;
+  before: string | null;
+  after: string | null;
+}
+
+export interface Diff {
+  same_slice: boolean;
+  settings: SettingChange[] | null;
+  model: Change[];
+  estimates: { time?: [number, number]; filament_g?: [number, number] };
+  slicer: [string, string] | null;
+  context: Change[];
+  summary: string;
+}
+
+export interface HistoryPrint extends JobBrief {
+  notes: string | null;
+  context: Change[];
+}
+
+export interface Revision {
+  number: number;
+  key: string;
+  first_print: number;
+  last_print: number;
+  counts: Record<"success" | "failed" | "cancelled" | "printing", number>;
+  prints: HistoryPrint[];
+  job_id: number;
+  previous_job_id: number | null;
+  project_file: { id: number; name: string; version: number } | null;
+  slicer: string | null;
+  settings_known: boolean;
+  changes: Diff | null;
+}
+
+export interface Track {
+  name: string;
+  revision_count: number;
+  print_count: number;
+  revisions: Revision[];
+}
+
+export interface ProjectHistory {
+  tracks: Track[];
+  print_count: number;
+  revision_count: number;
+}
+
+export interface Lineage {
+  project: { id: number; name: string; auto_created: boolean } | null;
+  track_name?: string;
+  print_number?: number;
+  print_count?: number;
+  revision_number?: number;
+  revision_count?: number;
+  revision_print_count?: number;
+  previous?: JobBrief | null;
+  next?: JobBrief | null;
+  previous_revision_job_id?: number | null;
+  changes?: Diff | null;
 }
 
 export interface CompareResult {

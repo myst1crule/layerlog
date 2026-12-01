@@ -21,7 +21,7 @@ export default function ProjectsPage() {
       <div className="page-head">
         <div>
           <h1>Projects</h1>
-          <div className="subtitle">Original models, your edited slicer projects, and every print made from them.</div>
+          <div className="subtitle">Everything you print, grouped by model — with every revision, the original files and your edited projects.</div>
         </div>
         <div className="row">
           <div className="search">
@@ -64,7 +64,10 @@ export default function ProjectsPage() {
             <Link key={p.id} to={`/projects/${p.id}`} className="project-card card-link">
               <Thumb src={p.thumbnail_url} alt={p.name} fallback="projects" />
               <div className="project-card-body">
-                <div className="strong ellipsis">{p.name}</div>
+                <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
+                  <span className="strong ellipsis">{p.name}</span>
+                  {p.auto_created && <span className="source-pill" title="Created automatically from print names">auto</span>}
+                </div>
                 <div className="row small muted" style={{ gap: 12 }}>
                   <span title="Original files">
                     <Icon name="file" size={13} /> {p.original_count}
@@ -74,6 +77,9 @@ export default function ProjectsPage() {
                   </span>
                   <span title="Prints">
                     <Icon name="layers" size={13} /> {p.job_count}
+                  </span>
+                  <span title="Revisions (distinct slices)">
+                    <Icon name="history" size={13} /> {p.revision_count}
                   </span>
                   <span className="grow" />
                   <span>{p.last_printed ? `printed ${relative(p.last_printed)}` : "never printed"}</span>

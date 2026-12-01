@@ -415,22 +415,54 @@ def seed_demo(sim: Sim, count: int, seed: int = 7) -> None:
                                       "vendor": {"id": i, "name": vendor}, "density": 1.24, "diameter": 1.75,
                                       "weight": 1000, "price": 24.99}}
     t = now - count * 2.6 * 86400
+    revisions: dict[str, dict] = {}  # model -> current slice; prints mostly reuse it, sometimes edit it
     for n in range(count):
         model, shape, objects = rng.choice(DEMO_MODELS)
-        material, color, fname = rng.choice(DEMO_FILAMENTS)
-        layer = rng.choice([0.12, 0.16, 0.2, 0.2, 0.2, 0.28])
-        print_time = rng.randint(20, 400) * 60
-        mm = print_time * rng.uniform(0.9, 2.2)
-        suffix = f"_{material}_{print_time // 3600}h{(print_time % 3600) // 60}m"
-        filename = f"{model}{suffix}.gcode"
-        data = samples.orca_gcode(objects=objects, color=color, material=material, filament_profile=fname,
-                                  layer_height=layer, infill=rng.choice([10, 15, 15, 20, 40]),
-                                  walls=rng.choice([2, 2, 3, 4]), print_time=print_time, filament_mm=mm,
-                                  filament_g=mm * 0.00298, shape=shape, body_lines=40)
+        rev = revisions.get(model)
+        if rev is None or rng.random() < 0.3:
+            if rev is None:
+                material, color, fname = rng.choice(DEMO_FILAMENTS)
+                rev = {"material": material, "color": color, "fname": fname, "layer": 0.2, "infill": 15, "walls": 2,
+                       "scale": 1.0, "base": rng.uniform(25, 60), "height": rng.uniform(15, 60), "n": 0}
+            else:
+                rev = dict(rev)
+                edit = rng.choice(["layer", "infill", "walls", "scale", "filament", "layer+walls"])
+                if edit in ("layer", "layer+walls"):
+                    rev["layer"] = rng.choice([x for x in (0.12, 0.16, 0.2, 0.28) if x != rev["layer"]])
+                if edit in ("walls", "layer+walls"):
+                    rev["walls"] = rng.choice([x for x in (2, 3, 4) if x != rev["walls"]])
+                if edit == "infill":
+                    rev["infill"] = rng.choice([x for x in (10, 15, 20, 25, 40) if x != rev["infill"]])
+                if edit == "scale":
+                    rev["scale"] = round(rev["scale"] * rng.choice([0.9, 1.1, 1.2]), 2)
+                if edit == "filament":
+                    rev["material"], rev["color"], rev["fname"] = rng.choice(DEMO_FILAMENTS)
+            rev["n"] += 1
+            volume = rev["scale"] ** 3 * (0.6 + rev["infill"] / 50 + rev["walls"] / 8)
+            rev["print_time"] = int(rev["base"] * 120 * volume * (0.2 / rev["layer"]))
+            rev["mm"] = rev["base"] * 90 * volume
+            pt = rev["print_time"]
+            rev["filename"] = f"{model}_{rev['material']}_{pt // 3600}h{(pt % 3600) // 60}m.gcode"
+            while rev["filename"] in sim.files:  # never overwrite an older revision's file
+                pt += 60
+                rev["filename"] = f"{model}_{rev['material']}_{pt // 3600}h{(pt % 3600) // 60}m.gcode"
+            size = round(rev["base"] * rev["scale"], 2)
+            rev["data"] = samples.orca_gcode(
+                objects=objects, color=rev["color"], material=rev["material"], filament_profile=rev["fname"],
+                layer_height=rev["layer"], infill=rev["infill"], walls=rev["walls"], print_time=rev["print_time"],
+                filament_mm=rev["mm"], filament_g=rev["mm"] * 0.00298, shape=shape, body_lines=40,
+                footprint=(size, round(size * 0.8, 2)), height=round(rev["height"] * rev["scale"], 2),
+                generated=f"rev {rev['n']}")
+            rev["new"] = True
+            revisions[model] = rev
+        print_time = rev["print_time"]
         t += rng.uniform(0.6, 4.5) * 86400
         start = min(t, now - print_time - 3600)
-        sim.add_file(filename, data, modified=start - rng.randint(120, 7200))
+        if rev.pop("new", False):
+            sim.add_file(rev["filename"], rev["data"], modified=start - rng.randint(120, 7200))
+        filename = rev["filename"]
         status = rng.choices(["completed", "cancelled", "error"], weights=[82, 12, 6])[0]
+        color = rev["color"] if rng.random() < 0.8 else rng.choice(DEMO_FILAMENTS)[1]
         sim.spool_id = next(i for i, f in sim.spools.items() if f["filament"]["color_hex"] == color.lstrip("#"))
         job = sim.new_job(filename, start)
         fraction = 1.0 if status == "completed" else rng.uniform(0.05, 0.8)

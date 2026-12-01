@@ -73,7 +73,10 @@ export function ModelViewer({ url, format, color = "#f97316" }: { url: string; f
       renderer.setSize(el.clientWidth, el.clientHeight);
       el.appendChild(renderer.domElement);
 
-      const material = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.05, flatShading: false });
+      // very dark filament colors vanish against the dark viewer background
+      const tint = new THREE.Color(color);
+      const visible = tint.getHSL({ h: 0, s: 0, l: 0 }).l < 0.18 ? new THREE.Color("#f97316") : tint;
+      const material = new THREE.MeshStandardMaterial({ color: visible, roughness: 0.55, metalness: 0.05, flatShading: false });
       const mesh = new THREE.Mesh(geometry, material);
       scene.add(mesh);
 

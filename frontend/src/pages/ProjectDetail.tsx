@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, type ModelFile, type ProjectDetail } from "../api";
+import { api, type ModelFile, type ProjectBrief, type ProjectDetail, type ProjectHistory } from "../api";
+import { RevisionTimeline } from "../components/History";
 import { Icon } from "../components/Icon";
 import { JobCard } from "../components/JobCard";
 import { ModelViewer } from "../components/ModelViewer";
 import { ConfirmButton, DropZone, Empty, ErrorBox, Loading, Modal, Thumb, useToast } from "../components/ui";
 import { basename, bytes, dateTime, relative } from "../format";
-import { useApi, useDocumentTitle } from "../hooks";
+import { useApi, useDocumentTitle, useLocalStorage } from "../hooks";
 import { useLive } from "../live";
 
 function groupByName(files: ModelFile[]): ModelFile[][] {
@@ -25,6 +26,9 @@ export default function ProjectDetailPage() {
   const [editing, setEditing] = useState(false);
   const [role, setRole] = useState<"original" | "edited">("original");
   const [uploading, setUploading] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const [view, setView] = useLocalStorage<"timeline" | "grid">("layerlog.project.view", "timeline");
+  const history = useApi<ProjectHistory>(`/projects/${id}/history`, [live.projectsVersion, live.jobsVersion]);
   useDocumentTitle(project?.name ?? "Project");
 
   const groups = useMemo(() => {
@@ -81,9 +85,20 @@ export default function ProjectDetailPage() {
           <Link to="/projects" className="back-link">
             <Icon name="chevron-left" size={16} /> Projects
           </Link>
-          <h1>{project.name}</h1>
+          <div className="row">
+            <h1>{project.name}</h1>
+            {project.auto_created && (
+              <span className="source-pill" title="Created automatically from print file names. Rename it, merge it, or add model files.">
+                auto
+              </span>
+            )}
+          </div>
           <div className="row muted small">
             <span>{project.job_count} print{project.job_count === 1 ? "" : "s"}</span>
+            <span>·</span>
+            <span>
+              {project.revision_count} revision{project.revision_count === 1 ? "" : "s"}
+            </span>
             <span>·</span>
             <span>{project.last_printed ? `last printed ${relative(project.last_printed)}` : "never printed"}</span>
             {project.source_url && (
@@ -101,6 +116,9 @@ export default function ProjectDetailPage() {
           <button className="btn" onClick={() => setEditing(true)}>
             <Icon name="edit" size={16} /> Edit
           </button>
+          <button className="btn" onClick={() => setMerging(true)} title="Move this project's prints and files into another project">
+            <Icon name="link" size={16} /> Merge into…
+          </button>
           <ConfirmButton
             onConfirm={async () => {
               await api.del(`/projects/${project.id}`);
@@ -113,6 +131,7 @@ export default function ProjectDetailPage() {
         </div>
       </div>
 
+      {project.files.length > 0 && (
       <div className="project-layout">
         <div className="stack">
           {current?.previewable ? (
@@ -148,13 +167,30 @@ export default function ProjectDetailPage() {
           </DropZone>
         </div>
       </div>
-
+      )}
       <section className="section">
-        <h2>Prints</h2>
+        <div className="section-head">
+          <div>
+            <h2>History</h2>
+            <div className="muted small">
+              Each revision is a distinct slice of the model; reprints of the same file stay in the same revision.
+            </div>
+          </div>
+          <div className="segmented" role="group" aria-label="History view">
+            <button className={view === "timeline" ? "active" : ""} onClick={() => setView("timeline")}>
+              <Icon name="history" size={15} /> Revisions
+            </button>
+            <button className={view === "grid" ? "active" : ""} onClick={() => setView("grid")}>
+              <Icon name="grid" size={15} /> All prints
+            </button>
+          </div>
+        </div>
         {project.jobs.length === 0 ? (
-          <Empty icon="layers" title="No prints linked yet">
-            Prints are linked automatically when the G-code name or object names match this project's files. You can also link a print from its page.
+          <Empty icon="layers" title="No prints yet">
+            Prints are filed here automatically when the G-code name or object names match this project. You can also link a print from its page.
           </Empty>
+        ) : view === "timeline" ? (
+          history.data ? <RevisionTimeline history={history.data} /> : <Loading />
         ) : (
           <div className="card-grid">
             {project.jobs.map((job) => (
@@ -163,7 +199,34 @@ export default function ProjectDetailPage() {
           </div>
         )}
       </section>
+      {project.files.length === 0 && (
+        <div className="panel files-compact">
+          <div>
+            <h2 style={{ marginBottom: 6 }}>Model files</h2>
+            <div className="muted small">
+              No files yet. Add the original model (as downloaded or designed) and your edited OrcaSlicer project to keep them with this history
+              — or save them into the inbox folder.
+            </div>
+            <div className="row" style={{ marginTop: 10 }}>
+              <span className="small strong">Upload as</span>
+              <div className="segmented">
+                <button className={role === "original" ? "active" : ""} onClick={() => setRole("original")}>
+                  Original
+                </button>
+                <button className={role === "edited" ? "active" : ""} onClick={() => setRole("edited")}>
+                  Edited
+                </button>
+              </div>
+            </div>
+          </div>
+          <DropZone onFiles={upload} accept=".3mf,.stl,.obj,.step,.stp">
+            <Icon name="upload" />
+            <span>{uploading ? "Uploading…" : "Drop STL / 3MF / OBJ / STEP files"}</span>
+          </DropZone>
+        </div>
+      )}
       {editing && <EditProjectModal project={project} onClose={() => setEditing(false)} onSaved={setData} />}
+      {merging && <MergeModal project={project} onClose={() => setMerging(false)} onMerged={(target) => navigate(`/projects/${target}`)} />}
     </div>
   );
 }
@@ -352,6 +415,60 @@ function EditProjectModal({ project, onClose, onSaved }: { project: ProjectDetai
       <label className="field">
         <span>Description</span>
         <textarea className="textarea" value={description} onChange={(e) => setDescription(e.target.value)} />
+      </label>
+    </Modal>
+  );
+}
+
+function MergeModal({ project, onClose, onMerged }: { project: ProjectDetail; onClose: () => void; onMerged: (target: number) => void }) {
+  const toast = useToast();
+  const projects = useApi<ProjectBrief[]>("/projects");
+  const [target, setTarget] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const options = (projects.data ?? []).filter((p) => p.id !== project.id);
+  return (
+    <Modal
+      title={`Merge “${project.name}”`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="btn btn-primary"
+            disabled={!target || busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await api.post(`/projects/${project.id}/merge`, { into: target });
+                toast("Projects merged", "success");
+                onMerged(target!);
+              } catch (err) {
+                toast((err as Error).message, "error");
+                setBusy(false);
+              }
+            }}
+          >
+            Merge
+          </button>
+        </>
+      }
+    >
+      <p className="muted" style={{ margin: 0 }}>
+        Moves all {project.job_count} print{project.job_count === 1 ? "" : "s"} and {project.file_count} file{project.file_count === 1 ? "" : "s"} into
+        another project and removes this one. Future prints that would have matched “{project.name}” go to the merged project.
+      </p>
+      <label className="field">
+        <span>Merge into</span>
+        <select className="select" value={target ?? ""} onChange={(e) => setTarget(e.target.value ? Number(e.target.value) : null)}>
+          <option value="">Choose a project…</option>
+          {options.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name} ({p.job_count} prints)
+            </option>
+          ))}
+        </select>
       </label>
     </Modal>
   );

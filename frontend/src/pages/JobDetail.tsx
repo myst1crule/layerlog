@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, type Attachment, type Facets, type Filament, type JobBrief, type JobDetail, type Printer, type ProjectBrief, type ProjectDetail } from "../api";
+import { api, type Attachment, type Facets, type Filament, type JobBrief, type JobDetail, type Lineage, type Printer, type ProjectBrief, type ProjectDetail } from "../api";
+import { ChangeList } from "../components/History";
 import { Icon } from "../components/Icon";
 import { ModelViewer } from "../components/ModelViewer";
 import { ConfirmButton, DropZone, Empty, ErrorBox, Loading, Modal, ResultBadge, Stars, Swatch, Tabs, TagInput, Thumb, Toggle, useToast } from "../components/ui";
@@ -46,6 +47,7 @@ export default function JobDetailPage() {
           <SettingsPanel job={job} />
         </div>
         <div className="stack">
+          <LineagePanel job={job} />
           <FactsPanel job={job} />
           <FilamentPanel job={job} reload={reload} />
           <ReviewPanel job={job} patch={patch} />
@@ -341,6 +343,79 @@ function MediaPanel({ job, reload }: { job: JobDetail; reload: () => void }) {
   );
 }
 
+function LineagePanel({ job }: { job: JobDetail }) {
+  const live = useLive();
+  const { data } = useApi<Lineage>(`/jobs/${job.id}/lineage`, [live.jobsVersion, live.projectsVersion]);
+  if (!data || !data.project) return null;
+  const single = (data.print_count ?? 1) <= 1;
+  return (
+    <div className="panel">
+      <div className="panel-title">
+        <h2>Model history</h2>
+        <Link to={`/projects/${data.project.id}`} className="small">
+          {data.project.name} <Icon name="chevron-right" size={13} />
+        </Link>
+      </div>
+      {single ? (
+        <div className="muted small">
+          This is the only print of {data.track_name ?? "this model"} so far. Print it again — edited or not — and the changes will show up here.
+        </div>
+      ) : (
+        <>
+          <div className="lineage-stats">
+            <span>
+              <span className="muted small">Print</span>
+              <strong>
+                {data.print_number} <span className="muted small">of {data.print_count}</span>
+              </strong>
+            </span>
+            <span>
+              <span className="muted small">Revision</span>
+              <strong>
+                {data.revision_number} <span className="muted small">of {data.revision_count}</span>
+              </strong>
+            </span>
+            <span>
+              <span className="muted small">Prints of this revision</span>
+              <strong>{data.revision_print_count}</strong>
+            </span>
+          </div>
+          {data.previous && data.changes && (
+            <div className="revision-changes">
+              <div className="revision-summary">
+                Since the previous print <span className="muted">({dateTime(data.previous.start_time)})</span>: {data.changes.summary.toLowerCase()}
+              </div>
+              <ChangeList diff={data.changes} limit={6} />
+            </div>
+          )}
+          {!data.previous && <div className="muted small">This was the first print of {data.track_name}.</div>}
+          <div className="lineage-nav" style={{ marginTop: 12 }}>
+            {data.previous ? (
+              <Link to={`/jobs/${data.previous.id}`} className="btn btn-sm">
+                <Icon name="chevron-left" size={14} /> Previous print
+              </Link>
+            ) : (
+              <span />
+            )}
+            {data.previous_revision_job_id && (
+              <Link to={`/compare?a=${data.previous_revision_job_id}&b=${job.id}`} className="btn btn-sm btn-ghost">
+                <Icon name="compare" size={14} /> Compare with revision {(data.revision_number ?? 2) - 1}
+              </Link>
+            )}
+            {data.next ? (
+              <Link to={`/jobs/${data.next.id}`} className="btn btn-sm">
+                Next print <Icon name="chevron-right" size={14} />
+              </Link>
+            ) : (
+              <span />
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function Fact({ icon, label, children }: { icon?: string; label: string; children: React.ReactNode }) {
   return (
     <div className="kv-item">
@@ -359,7 +434,7 @@ function FactsPanel({ job }: { job: JobDetail }) {
       <h2>Details</h2>
       <div className="kv">
         <Fact icon="clock" label="Print time">
-          {duration(job.print_duration)}
+          {job.result === "printing" ? `${duration(Date.now() / 1000 - job.start_time)} so far` : duration(job.print_duration)}
           {estimateDelta !== null && Math.abs(estimateDelta) > 60 && (
             <span className="muted small"> ({estimateDelta > 0 ? "+" : "−"}{duration(Math.abs(estimateDelta), { short: true })} vs est.)</span>
           )}
@@ -374,7 +449,7 @@ function FactsPanel({ job }: { job: JobDetail }) {
           {job.end_time ? dateTime(job.end_time) : "—"}
         </Fact>
         <Fact icon="spool" label="Filament used">
-          {grams(job.filament_g)} <span className="muted small">{meters(job.filament_used_mm)}</span>
+          {grams(job.filament_g)} <span className="muted small">{job.result === "printing" ? "estimated" : meters(job.filament_used_mm)}</span>
         </Fact>
         <Fact icon="coins" label="Material cost">
           {money(job.cost)}
@@ -396,7 +471,7 @@ function FactsPanel({ job }: { job: JobDetail }) {
           {job.slicer ? `${job.slicer} ${job.slicer_version ?? ""}` : "—"}
         </Fact>
         <Fact icon="history" label="Total time">
-          {duration(job.total_duration)}
+          {job.result === "printing" ? "—" : duration(job.total_duration)}
         </Fact>
       </div>
     </div>

@@ -40,6 +40,27 @@ IGNORED_SETTINGS = {
     "compatible_prints", "filament_ids", "thumbnails", "thumbnails_format", "bed_custom_model",
     "bed_custom_texture", "print_compatible_printers", "filament_settings_id_hidden",
 }
+# Labels for frequently edited settings that aren't in the summary.
+EXTRA_LABELS: dict[str, tuple[str, str, str]] = {
+    "filament_colour": ("Filament", "Filament color", ""),
+    "filament_type": ("Filament", "Filament type", ""),
+    "filament_vendor": ("Filament", "Filament brand", ""),
+    "filament_cost": ("Filament", "Filament cost", ""),
+    "filament_density": ("Filament", "Filament density", ""),
+    "filament_flow_ratio": ("Filament", "Flow ratio", ""),
+    "filament_max_volumetric_speed": ("Filament", "Max volumetric speed", "mm³/s"),
+    "extrusion_multiplier": ("Filament", "Extrusion multiplier", ""),
+    "print_sequence": ("Quality", "Print sequence", ""),
+    "wall_sequence": ("Quality", "Wall order", ""),
+    "top_surface_pattern": ("Quality", "Top surface pattern", ""),
+    "bottom_surface_pattern": ("Quality", "Bottom surface pattern", ""),
+    "support_interface_top_layers": ("Support", "Support interface layers", ""),
+    "tree_support_branch_angle": ("Support", "Tree branch angle", "°"),
+    "enable_prime_tower": ("Support", "Prime tower", ""),
+    "slow_down_layer_time": ("Cooling", "Min layer time", "s"),
+    "overhang_fan_speed": ("Cooling", "Overhang fan", "%"),
+}
+_EXTRA_ORDER = {key: 5_000 + i for i, key in enumerate(EXTRA_LABELS)}
 # Version-ish suffixes people add when they re-export an edited model.
 _VERSION_TOKEN = re.compile(r"(?:^|[_\- ])(v\d+|rev\d+|r\d+|final|fixed|edit|edited|new|mod|modified|remix)$", re.I)
 _RESULTS = ("success", "failed", "cancelled", "printing")
@@ -115,7 +136,7 @@ def settings_changes(before: dict[str, Any], after: dict[str, Any]) -> list[dict
         a, b = before.get(key), after.get(key)
         if a == b or clean_setting(a) == clean_setting(b):
             continue
-        group, label, _unit = SETTING_META.get(key, ("Other", key, ""))
+        group, label, _unit = SETTING_META.get(key) or EXTRA_LABELS.get(key) or ("Other", key, "")
         rows.append({
             "key": key,
             "label": label,
@@ -123,7 +144,7 @@ def settings_changes(before: dict[str, Any], after: dict[str, Any]) -> list[dict
             "before": format_setting(key, a) if a is not None else None,
             "after": format_setting(key, b) if b is not None else None,
         })
-    rows.sort(key=lambda r: (SUMMARY_ORDER.get(r["key"], 10_000), r["key"]))
+    rows.sort(key=lambda r: (SUMMARY_ORDER.get(r["key"], _EXTRA_ORDER.get(r["key"], 10_000)), r["key"]))
     return rows
 
 
