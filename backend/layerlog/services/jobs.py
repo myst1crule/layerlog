@@ -326,6 +326,7 @@ class JobService:
                     await asyncio.to_thread(self._set_fields, job_id, timelapse_state="waiting")
                     self.ensure_timelapse_poller(conn)
             await asyncio.to_thread(self.ctx.projects.auto_link_job, job_id)
+            await asyncio.to_thread(self.ctx.parts.assign_job, job_id)
             if conn.current_job_id == job_id:
                 self._set_current(conn, job_id)
                 conn.publish(force=True)
@@ -420,6 +421,7 @@ class JobService:
             s.commit()
         self._ensure_slicer_filaments(job_id)
         self._finalize_usage(job_id)
+        self.ctx.parts.assign_job(job_id)
         return True
 
     def _apply_gcode_info(self, s, job: Job, info: GcodeInfo, blob: StoredFile) -> None:

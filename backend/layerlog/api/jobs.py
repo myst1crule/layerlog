@@ -5,11 +5,11 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import exists, func, or_, select, true
+from sqlalchemy import delete, exists, func, or_, select, true
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..context import AppContext
-from ..models import Attachment, Category, Job, JobFilament, JobSettings, ModelFile, Project
+from ..models import Attachment, Category, Job, JobFilament, JobPart, JobSettings, ModelFile, Project
 from ..parsers.settings import GROUP_ORDER, SUMMARY_FIELDS, summarize
 from ..services.jobs import FAILED_STATUSES
 from ..services.lineage import job_lineage
@@ -194,6 +194,12 @@ def update_job(job_id: int, body: JobPatch, s: Session = Depends(get_session), c
             changes["category_id"] = None  # same as the model's: just inherit it
     for key, value in changes.items():
         setattr(job, key, value)
+    if "project_id" in changes:
+        # parts belong to a project: start over with detection in the new one
+        s.execute(delete(JobPart).where(JobPart.job_id == job.id))
+        job.parts_locked = False
+        s.flush()
+        ctx.parts.assign(s, job)
     s.commit()
     ctx.bus.publish("job_updated", {"job_id": job_id})
     s.expire_all()

@@ -115,6 +115,37 @@ class ModelFile(Base):
     file: Mapped[StoredFile] = relationship(foreign_keys=[file_id])
 
 
+class Part(Base):
+    """One part of a multi-part model, e.g. "belt clamp", needed 4 times."""
+
+    __tablename__ = "parts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(300))
+    quantity: Mapped[int] = mapped_column(default=1)
+    group: Mapped[str | None] = mapped_column(String(200))
+    color: Mapped[str | None] = mapped_column(String(50))  # e.g. Primary / Accent
+    file_name: Mapped[str | None] = mapped_column(String(500))  # ModelFile.name of its model
+    notes: Mapped[str | None] = mapped_column(Text)
+    extra_count: Mapped[int] = mapped_column(default=0)  # printed outside Layerlog
+    done: Mapped[bool] = mapped_column(default=False)  # marked complete by hand
+    match_keys: Mapped[list[str] | None] = mapped_column(default=list)
+    sort_order: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[float] = mapped_column(default=now)
+
+
+class JobPart(Base):
+    """How many of a part a print produced (auto-detected from object labels, or set by hand)."""
+
+    __tablename__ = "job_parts"
+
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True)
+    part_id: Mapped[int] = mapped_column(ForeignKey("parts.id", ondelete="CASCADE"), primary_key=True, index=True)
+    quantity: Mapped[int] = mapped_column(default=1)
+    source: Mapped[str] = mapped_column(String(10), default="auto")
+
+
 class Job(Base):
     __tablename__ = "jobs"
     __table_args__ = (
@@ -162,6 +193,8 @@ class Job(Base):
     revision_key: Mapped[str | None] = mapped_column(String(100))
     # overrides the project's category for this one print (NULL = inherit)
     category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id", ondelete="SET NULL"), index=True)
+    # True once the user set this print's parts by hand (auto-detection then leaves it alone)
+    parts_locked: Mapped[bool] = mapped_column(default=False)
     remote_metadata: Mapped[dict[str, Any] | None] = deferred(mapped_column(JSON))
     auxiliary_data: Mapped[list[Any] | None] = deferred(mapped_column(JSON))
 

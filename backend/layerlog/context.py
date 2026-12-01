@@ -19,6 +19,7 @@ class AppContext:
         from .moonraker.manager import PrinterManager
         from .services.inbox import InboxWatcher
         from .services.jobs import JobService
+        from .services.parts import PartService
         from .services.projects import ProjectService
 
         self.settings = settings
@@ -29,6 +30,7 @@ class AppContext:
         self.printers = PrinterManager(self)
         self.jobs = JobService(self)
         self.projects = ProjectService(self)
+        self.parts = PartService(self)
         self.inbox = InboxWatcher(self)
         self._tasks: set[asyncio.Task] = set()
 

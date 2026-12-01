@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..models import Job, JobSettings, ModelFile, Project, StoredFile
+from ..models import Job, JobSettings, ModelFile, Part, Project, StoredFile
 from ..parsers.mesh import MeshError, stl_stats, threemf_to_stl
 from ..parsers.threemf import parse_3mf
 from ..storage import guess_mime
@@ -211,6 +211,8 @@ class ProjectService:
                 raise LookupError("project not found")
             for job in s.execute(select(Job).where(Job.project_id == source_id)).scalars():
                 job.project_id = target_id
+            for part in s.execute(select(Part).where(Part.project_id == source_id)).scalars():
+                part.project_id = target_id
             latest: dict[str, int] = {}
             for mf in target.files:
                 latest[mf.name] = max(latest.get(mf.name, 0), mf.version)
@@ -231,6 +233,8 @@ class ProjectService:
             target.updated_at = now()
             s.flush()
             s.delete(source)
+            s.flush()
+            self.ctx.parts.reassign_project(s, target_id)
             s.commit()
 
     # -- linking prints to projects ------------------------------------------------------
@@ -339,6 +343,7 @@ class ProjectService:
         for job_id in reversed(job_ids):
             if self.auto_link_job(job_id, index):
                 linked += 1
+                self.ctx.parts.assign_job(job_id)
                 self.ctx.bus.publish("job_updated", {"job_id": job_id})
         return linked
 

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from ..context import AppContext
 from ..models import Category, Job, ModelFile, Project
 from ..services.lineage import project_history
+from ..services.parts import PartService
 from ..services.projects import ROLES
 from ..util import MODEL_EXTENSIONS
 from .deps import get_ctx, get_session, not_found
@@ -47,6 +48,7 @@ class ModelFilePatch(BaseModel):
 
 def _project_summaries(s: Session, projects: list[Project]) -> list[dict]:
     ids = [p.id for p in projects]
+    parts = PartService.summary(s, ids)
     stats = {pid: (count, last, revisions) for pid, count, last, revisions in s.execute(
         select(Job.project_id, func.count(Job.id), func.max(Job.start_time),
                func.count(func.distinct(func.coalesce(Job.revision_key, func.cast(Job.id, String)))))
@@ -60,7 +62,9 @@ def _project_summaries(s: Session, projects: list[Project]) -> list[dict]:
         thumb = next((f.thumbnail_file_id for f in reversed(p.files) if f.thumbnail_file_id), None)
         thumb = thumb or latest_thumbs.get(p.id)
         count, last, revisions = stats.get(p.id, (0, None, 0))
-        out.append(project_brief(p, count, last, thumb, revisions))
+        brief = project_brief(p, count, last, thumb, revisions)
+        brief.update(parts.get(p.id, {"parts_total": 0, "parts_done": 0}))
+        out.append(brief)
     return out
 
 
