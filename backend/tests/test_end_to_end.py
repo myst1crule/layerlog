@@ -204,10 +204,12 @@ def test_catches_up_on_print_that_finished_while_disconnected(tmp_path):
         sim.finish_job(sim.current, "completed", time.time())
         sim.current = None
         with ServerThread(create_fake(sim), port=port):
-            done = wait_for(lambda: (j := api.get(f"/api/jobs/{job['id']}").json())["result"] == "success" and j,
-                            timeout=40, message="reconciled job")
+            # The status flips as soon as the history entry is updated; filament usage is
+            # computed by the processing step right after, so wait for both.
+            done = wait_for(lambda: (j := api.get(f"/api/jobs/{job['id']}").json())["result"] == "success"
+                            and j["filaments"] and j["filaments"][0]["used_g"] is not None and j,
+                            timeout=40, message="reconciled job with filament usage")
             assert done["print_duration"] > 0
-            assert done["filaments"][0]["used_g"] is not None
 
 
 def test_basic_auth(tmp_path):
