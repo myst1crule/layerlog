@@ -13,3 +13,6 @@ frontend/dist/
 # Runtime data
 data/
 inbox/
+backend/demo-data/
+backend/dev-data/
+*.tsbuildinfo

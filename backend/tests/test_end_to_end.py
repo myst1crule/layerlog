@@ -182,3 +182,41 @@ def test_sse_stream_sends_printer_status(env):
             if line.startswith("data:") and "printer_status" in "".join(lines):
                 break
     assert any(line == "event: printer_status" for line in lines)
+
+
+def test_catches_up_on_print_that_finished_while_disconnected(tmp_path):
+    """Moonraker (or the network) goes away mid-print; the result is reconciled on reconnect."""
+    sim = Sim("ender")
+    sim.add_file("part.gcode", samples.orca_gcode())
+    settings = Settings(data_dir=tmp_path / "data", inbox_dir=None, inbox_scan_interval=30, static_dir=None,
+                        auth_username=None, auth_password=None, timelapse_wait_minutes=0.0, log_level="WARNING")
+    with ServerThread(create_app(settings)) as app, httpx.Client(base_url=app.url, timeout=30) as api:
+        fake = ServerThread(create_fake(sim))
+        port = fake.port
+        with fake, httpx.Client(base_url=fake.url, timeout=30) as ctl:
+            api.post("/api/printers", json={"name": "Ender", "url": fake.url})
+            wait_for(lambda: api.get("/api/printers").json()[0]["status"]["connection"] == "online", message="online")
+            ctl.post("/_sim/start", params={"filename": "part.gcode"})
+            job = wait_for(lambda: (r := api.get("/api/jobs").json())["total"] == 1 and r["items"][0], message="job")
+            assert job["result"] == "printing"
+        # printer is gone; the print finishes meanwhile
+        wait_for(lambda: api.get("/api/printers").json()[0]["status"]["connection"] != "online", message="offline")
+        sim.finish_job(sim.current, "completed", time.time())
+        sim.current = None
+        with ServerThread(create_fake(sim), port=port):
+            done = wait_for(lambda: (j := api.get(f"/api/jobs/{job['id']}").json())["result"] == "success" and j,
+                            timeout=40, message="reconciled job")
+            assert done["print_duration"] > 0
+            assert done["filaments"][0]["used_g"] is not None
+
+
+def test_basic_auth(tmp_path):
+    settings = Settings(data_dir=tmp_path / "data", inbox_dir=None, inbox_scan_interval=30, static_dir=None,
+                        auth_username="admin", auth_password="s3cret", timelapse_wait_minutes=1.0,
+                        log_level="WARNING")
+    with ServerThread(create_app(settings)) as app, httpx.Client(base_url=app.url, timeout=10) as api:
+        assert api.get("/api/health").status_code == 200  # healthchecks stay open
+        denied = api.get("/api/jobs")
+        assert denied.status_code == 401 and "Basic" in denied.headers["www-authenticate"]
+        assert api.get("/api/jobs", auth=("admin", "wrong")).status_code == 401
+        assert api.get("/api/jobs", auth=("admin", "s3cret")).status_code == 200

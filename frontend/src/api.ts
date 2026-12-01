@@ -1,0 +1,286 @@
+export type Result = "success" | "failed" | "cancelled" | "printing" | string;
+
+export interface FilamentBrief {
+  material: string | null;
+  color_hex: string | null;
+  name: string | null;
+  vendor: string | null;
+}
+
+export interface Filament extends FilamentBrief {
+  id: number;
+  slot: number;
+  source: "slicer" | "spoolman" | "manual";
+  spool_id: number | null;
+  spool: Record<string, unknown> | null;
+  density: number | null;
+  diameter: number | null;
+  cost_per_kg: number | null;
+  estimated_mm: number | null;
+  estimated_g: number | null;
+  used_mm: number | null;
+  used_g: number | null;
+  cost: number | null;
+}
+
+export interface JobBrief {
+  id: number;
+  title: string;
+  custom_title: string | null;
+  filename: string;
+  status: string;
+  outcome: "success" | "failed" | null;
+  result: Result;
+  printer_id: number | null;
+  printer_name: string | null;
+  start_time: number;
+  end_time: number | null;
+  print_duration: number | null;
+  total_duration: number | null;
+  estimated_time: number | null;
+  thumbnail_url: string | null;
+  filaments: FilamentBrief[];
+  filament_g: number | null;
+  cost: number | null;
+  rating: number | null;
+  tags: string[];
+  project_id: number | null;
+  project_name: string | null;
+  timelapse_state: string;
+  archive_state: string;
+  layer_height: number | null;
+  failure_reason: string | null;
+}
+
+export interface Attachment {
+  id: number;
+  kind: "timelapse" | "timelapse_preview" | "snapshot" | "photo" | "other";
+  name: string;
+  url: string;
+  mime: string | null;
+  size: number | null;
+  remote_path: string | null;
+  created_at: number;
+}
+
+export interface SummaryRow {
+  group: string;
+  label: string;
+  key: string;
+  value: string;
+}
+
+export interface ModelFile {
+  id: number;
+  project_id: number;
+  name: string;
+  role: "original" | "edited";
+  version: number;
+  ext: string;
+  source: "upload" | "inbox";
+  source_path: string | null;
+  source_mtime: number | null;
+  size: number | null;
+  url: string;
+  thumbnail_url: string | null;
+  previewable: boolean;
+  preview_error: string | null;
+  info: {
+    application?: string | null;
+    objects?: string[];
+    source_files?: string[];
+    plates?: number;
+    has_gcode?: boolean;
+    setting_count?: number;
+    metadata?: Record<string, string>;
+    error?: string;
+  } | null;
+  notes: string | null;
+  created_at: number;
+}
+
+export interface JobDetail extends Omit<JobBrief, "filaments"> {
+  remote_job_id: string | null;
+  notes: string | null;
+  slicer: string | null;
+  slicer_version: string | null;
+  first_layer_height: number | null;
+  nozzle_diameter: number | null;
+  object_height: number | null;
+  layer_count: number | null;
+  first_layer_extruder_temp: number | null;
+  first_layer_bed_temp: number | null;
+  filament_used_mm: number | null;
+  filament_estimated_mm: number | null;
+  filament_estimated_g: number | null;
+  profiles: { print: string | null; filament: string | null; printer: string | null };
+  objects: string[];
+  archive_error: string | null;
+  gcode: { id: number; size: number; mime: string; url: string; sha256: string } | null;
+  filaments: Filament[];
+  attachments: Attachment[];
+  project: { id: number; name: string } | null;
+  project_file: ModelFile | null;
+  link_source: string | null;
+  settings_summary: SummaryRow[];
+  has_settings: boolean;
+  printer_online: boolean;
+  spool_ids: number[];
+  created_at: number;
+  updated_at: number;
+}
+
+export interface PrinterStatus {
+  printer_id: number;
+  name?: string;
+  connection: "connecting" | "online" | "offline" | "disabled";
+  error?: string | null;
+  klippy_state?: string | null;
+  klippy_message?: string | null;
+  state?: string | null;
+  filename?: string | null;
+  progress?: number;
+  print_duration?: number;
+  total_duration?: number;
+  filament_used?: number;
+  eta?: number | null;
+  message?: string | null;
+  current_layer?: number | null;
+  total_layer?: number | null;
+  temps?: Record<string, { temperature: number | null; target: number | null }>;
+  current_job_id?: number | null;
+  thumbnail_file_id?: number | null;
+  features?: { history: boolean; spoolman: boolean; timelapse: boolean };
+  warnings?: string[];
+}
+
+export interface Printer {
+  id: number;
+  name: string;
+  url: string;
+  has_api_key: boolean;
+  enabled: boolean;
+  archive_gcode: boolean;
+  capture_timelapse: boolean;
+  snapshot_on_finish: boolean;
+  snapshot_url: string | null;
+  import_history: boolean;
+  history_imported: boolean;
+  info: { moonraker_version?: string; klipper_version?: string; hostname?: string; components?: string[] };
+  created_at: number;
+  status: PrinterStatus;
+  stats: { jobs?: number; print_seconds?: number; last_print?: number | null };
+}
+
+export interface ProjectBrief {
+  id: number;
+  name: string;
+  description: string | null;
+  source_url: string | null;
+  tags: string[];
+  file_count: number;
+  original_count: number;
+  edited_count: number;
+  job_count: number;
+  last_printed: number | null;
+  thumbnail_url: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ProjectDetail extends ProjectBrief {
+  files: ModelFile[];
+  jobs: JobBrief[];
+}
+
+export interface CompareResult {
+  a: JobBrief;
+  b: JobBrief;
+  has_settings: { a: boolean; b: boolean };
+  changed_count: number;
+  rows: { key: string; group: string; a: string | null; b: string | null; changed: boolean }[];
+}
+
+export interface Stats {
+  totals: {
+    jobs: number;
+    success: number;
+    failed: number;
+    cancelled: number;
+    printing: number;
+    print_seconds: number;
+    filament_g: number;
+    cost: number;
+    success_rate: number | null;
+  };
+  by_month: { month: string; jobs: number; success?: number; failed?: number; cancelled?: number; print_seconds: number; filament_g: number }[];
+  by_material: { material: string; filament_g: number; jobs: number }[];
+  by_printer: { printer_id: number | null; name: string; jobs: number; success?: number; failed?: number; print_seconds: number; filament_g: number }[];
+  by_color: { color_hex: string; filament_g: number }[];
+  by_hour: number[];
+  failure_reasons: { reason: string; count: number }[];
+}
+
+export interface SystemInfo {
+  version: string;
+  auth_enabled: boolean;
+  inbox: { enabled: boolean; path: string | null; interval: number; last_scan: number | null; last_error: string | null };
+  storage: { files: number; raw_bytes: number; stored_bytes: number; data_dir: string };
+  counts: { jobs: number; projects: number; model_files: number };
+  timelapse_wait_minutes: number;
+}
+
+export interface Facets {
+  tags: { value: string; count: number }[];
+  materials: { value: string; count: number }[];
+  failure_reasons: { value: string; count: number }[];
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const init: RequestInit = { method, headers: {} };
+  if (body instanceof FormData) {
+    init.body = body;
+  } else if (body !== undefined) {
+    init.body = JSON.stringify(body);
+    (init.headers as Record<string, string>)["Content-Type"] = "application/json";
+  }
+  const res = await fetch(`/api${path}`, init);
+  if (!res.ok) {
+    let message = `${res.status} ${res.statusText}`;
+    try {
+      const data = await res.json();
+      if (typeof data.detail === "string") message = data.detail;
+      else if (Array.isArray(data.detail)) message = data.detail.map((d: { msg: string }) => d.msg).join("; ");
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(res.status, message);
+  }
+  if (res.status === 204) return undefined as T;
+  return res.json() as Promise<T>;
+}
+
+export function qs(params: Record<string, string | number | boolean | null | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== "") search.set(key, String(value));
+  }
+  const text = search.toString();
+  return text ? `?${text}` : "";
+}
+
+export const api = {
+  get: <T>(path: string) => request<T>("GET", path),
+  post: <T>(path: string, body?: unknown) => request<T>("POST", path, body ?? {}),
+  patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
+  del: (path: string) => request<void>("DELETE", path),
+  upload: <T>(path: string, form: FormData) => request<T>("POST", path, form),
+};

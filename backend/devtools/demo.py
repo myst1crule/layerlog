@@ -1,0 +1,117 @@
+"""Run Layerlog against simulated printers with months of fake history.
+
+    python -m devtools.demo               # http://127.0.0.1:8000
+    python -m devtools.demo --port 8080 --static ../frontend/dist
+
+Nothing here talks to real hardware. Data goes to ./demo-data (wiped on each start).
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import threading
+import time
+from pathlib import Path
+
+import httpx
+import uvicorn
+
+from layerlog.config import Settings
+from layerlog.main import create_app
+
+from . import samples
+from .fake_moonraker import Sim, create_app as create_fake, seed_demo
+
+PRINTERS = [("Voron 2.4", 7125, 34, 11), ("Prusa MK4", 7126, 22, 5), ("Ender 3 V3", 7127, 14, 3)]
+
+
+def _serve(app, port: int) -> uvicorn.Server:
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    threading.Thread(target=server.run, daemon=True).start()
+    while not server.started:
+        time.sleep(0.05)
+    return server
+
+
+def _make_inbox(inbox: Path) -> None:
+    projects = {
+        "3DBenchy": [("originals/3DBenchy.stl", samples.stl_cube(30)),
+                     ("3DBenchy.3mf", samples.orca_3mf(object_name="3DBenchy.stl", size=24))],
+        "Voron_Cube": [("originals/Voron_Design_Cube_v7.stl", samples.stl_cube(30)),
+                       ("Voron_Cube.3mf", samples.orca_3mf(object_name="Voron_Design_Cube_v7.stl", size=30,
+                                                           color="#DC2626"))],
+        "raspberry_pi_case": [("originals/pi_case_bottom.stl", samples.stl_cube(60)),
+                              ("originals/pi_case_top.stl", samples.stl_cube(60)),
+                              ("raspberry_pi_case.3mf", samples.orca_3mf(object_name="pi_case_bottom.stl", size=40,
+                                                                         color="#111827"))],
+        "gridfinity_bin_2x3": [("gridfinity_bin_2x3.3mf", samples.orca_3mf(object_name="gridfinity_bin_2x3.step",
+                                                                           size=35, color="#3B82F6"))],
+    }
+    old = time.time() - 120 * 86400
+    for project, files in projects.items():
+        for rel, data in files:
+            path = inbox / project / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            import os
+            os.utime(path, (old, old))
+
+
+def _live_print_loop(sim: Sim, port: int) -> None:
+    """Keep one printer busy so the dashboard shows a print in progress."""
+    client = httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=10)
+    name = "headphone_stand_PETG_3h12m.gcode"
+    sim.add_file(name, samples.orca_gcode(objects=["headphone_stand.stl_id_0_copy_0"], color="#16A34A",
+                                          material="PETG", filament_profile="Overture PETG", print_time=11520,
+                                          filament_mm=21000, filament_g=62.5, shape="cylinder", body_lines=60))
+    time.sleep(4)
+    client.post("/_sim/spool", params={"spool_id": 6})
+    while True:
+        client.post("/_sim/start", params={"filename": name})
+        for step in range(1, 200):
+            time.sleep(3)
+            client.post("/_sim/progress", params={"progress": min(0.999, 0.42 + step * 0.003)})
+        client.post("/_sim/finish", params={"status": "completed"})
+        time.sleep(20)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--data", default="demo-data")
+    parser.add_argument("--static", default=str(Path(__file__).resolve().parents[2] / "frontend" / "dist"))
+    args = parser.parse_args()
+
+    data = Path(args.data).resolve()
+    shutil.rmtree(data, ignore_errors=True)
+    inbox = data / "inbox"
+    inbox.mkdir(parents=True)
+    _make_inbox(inbox)
+
+    sims = []
+    for i, (name, port, count, seed) in enumerate(PRINTERS):
+        sim = Sim(name, None if i < 2 else ["history", "file_manager", "webcam"])
+        seed_demo(sim, count, seed)
+        _serve(create_fake(sim), port)
+        sims.append((sim, port))
+
+    static = Path(args.static)
+    settings = Settings(data_dir=data / "app", inbox_dir=inbox, inbox_scan_interval=5, auth_username=None,
+                        auth_password=None, static_dir=static if (static / "index.html").exists() else None,
+                        timelapse_wait_minutes=2, log_level="INFO")
+    server = _serve(create_app(settings), args.port)
+    api = httpx.Client(base_url=f"http://127.0.0.1:{args.port}/api", timeout=30)
+    for name, port, *_ in PRINTERS:
+        api.post("/printers", json={"name": name, "url": f"http://127.0.0.1:{port}"})
+    threading.Thread(target=_live_print_loop, args=sims[0], daemon=True).start()
+    print(f"Layerlog demo running at http://127.0.0.1:{args.port}  (Ctrl+C to stop)")
+    try:
+        while not server.should_exit:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
