@@ -1,15 +1,16 @@
+# Layerlog: copy this file anywhere (or paste it into Portainer / Dockge / Unraid's compose
+# manager), adjust the paths, then run:  docker compose up -d
 services:
   layerlog:
-    build: .
-    image: layerlog:latest
+    image: ghcr.io/myst1crule/layerlog:latest
     container_name: layerlog
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "8000:8000"                    # web UI at http://<this machine>:8000
     environment:
       TZ: Etc/UTC                      # your timezone, e.g. America/Chicago (used for log timestamps)
-      LAYERLOG_INBOX_DIR: /inbox       # remove to disable the watched folder
-      # LAYERLOG_USERNAME: admin       # set both to require a login (HTTP basic auth)
+      LAYERLOG_INBOX_DIR: /inbox       # remove (and the /inbox volume) to disable the watched folder
+      # LAYERLOG_USERNAME: admin       # set both to require a login
       # LAYERLOG_PASSWORD: change-me
       # LAYERLOG_TIMELAPSE_WAIT_MINUTES: "30"
     volumes:

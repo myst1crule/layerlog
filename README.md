@@ -46,26 +46,49 @@ includes G-code files and timelapses that still exist on the printer.
 
 ## Quick start (Docker)
 
-From this folder:
+Layerlog ships as a ready-made image, `ghcr.io/myst1crule/layerlog`, for regular PCs and
+servers (amd64) and for ARM boards such as a Raspberry Pi 4/5 on a 64-bit OS (arm64). It
+doesn't have to run on the printer's own Pi. Any machine on your network works.
 
-```bash
-docker compose up -d --build
-```
+1. Make a folder for it and save [`docker-compose.yml`](docker-compose.yml) there, or
+   paste its contents into Portainer, Dockge or Unraid's compose manager.
+2. Adjust the two volume paths if you like, and your timezone.
+3. Start it:
+
+   ```bash
+   docker compose up -d
+   ```
 
 Open `http://<your-server>:8000`, go to **Printers → Add printer**, and enter the
 Moonraker address: `192.168.1.50`, `voron.local` or `http://192.168.1.50:7125`. **Test**
 checks the connection and warns you if something is missing.
 
-`docker-compose.yml` mounts two folders:
+The compose file mounts two folders:
 
 - `./data` → `/data`. This holds the database and every archived file. **Back it up.**
 - `./inbox` → `/inbox` (read-only). Point this at the folder where you save OrcaSlicer
   projects. See [Model files and the inbox](#model-files-and-the-inbox).
 
-The image is built from multi-arch base images with no compiled dependencies, so it should
-build on arm64 (for example a Raspberry Pi 4/5 with a 64-bit OS) as well as amd64. So far it
-has only been tested on amd64. It doesn't have to run on the printer's own Pi. Any machine
-on your network works.
+**Updating:** run `docker compose pull && docker compose up -d`. The database upgrades
+itself on start.
+
+**Image tags:**
+- `latest` follows the newest code on `main`.
+- Version tags such as `0.2.0` or `0.2` stay fixed. Publish one with
+  `git tag v0.2.0 && git push --tags`.
+- `sha-abc1234` is a specific commit.
+
+**If the repository is private,** its image is private too, so Docker needs permission to
+download it. Either:
+
+- **make the image public:** GitHub → your profile → **Packages** → *layerlog* → **Package
+  settings** → **Change visibility**, or
+- **log in once on the server:** create a token at GitHub → Settings → Developer settings →
+  Personal access tokens (classic), with only the `read:packages` scope, then run
+  `docker login ghcr.io -u <your-github-username>` and paste the token as the password.
+
+**Building it yourself** instead of downloading: clone the repository, then run
+`docker compose -f docker-compose.yml -f compose.build.yaml up -d --build`.
 
 ### Printer requirements
 
