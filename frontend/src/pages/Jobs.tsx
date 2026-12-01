@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, qs, type Facets, type JobBrief, type Printer } from "../api";
+import { api, qs, type CategoryList, type Facets, type JobBrief, type Printer } from "../api";
 import { Icon } from "../components/Icon";
 import { JobCard, JobRow } from "../components/JobCard";
 import { Empty, ErrorBox, Loading } from "../components/ui";
@@ -30,12 +30,14 @@ export default function JobsPage() {
   const [limit, setLimit] = useState(PAGE);
   const printers = useApi<Printer[]>("/printers");
   const facets = useApi<Facets>("/jobs/facets", [live.jobsVersion]);
+  const categories = useApi<CategoryList>("/categories", [live.libraryVersion]);
 
   const filters = {
     result: params.get("result") ?? "",
     printer_id: params.get("printer") ?? "",
     material: params.get("material") ?? "",
     tag: params.get("tag") ?? "",
+    category: params.get("category") ?? "",
     sort: params.get("sort") ?? "newest",
   };
   const set = (key: string, value: string) => {
@@ -120,6 +122,19 @@ export default function JobsPage() {
             </option>
           ))}
         </select>
+        {categories.data && categories.data.categories.length > 0 && (
+          <select className="select" value={filters.category} onChange={(e) => set("category", e.target.value)} aria-label="Folder">
+            <option value="">All folders</option>
+            <option value="none">Uncategorized</option>
+            {categories.data.categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {"\u00a0\u00a0\u00a0".repeat(c.path.length - 1)}
+                {c.path.length > 1 ? "↳ " : ""}
+                {c.name}
+              </option>
+            ))}
+          </select>
+        )}
         {facets.data && facets.data.tags.length > 0 && (
           <select className="select" value={filters.tag} onChange={(e) => set("tag", e.target.value)} aria-label="Tag">
             <option value="">All tags</option>

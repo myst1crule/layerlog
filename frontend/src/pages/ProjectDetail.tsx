@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, type ModelFile, type ProjectBrief, type ProjectDetail, type ProjectHistory } from "../api";
+import { api, type CategoryList, type ModelFile, type ProjectBrief, type ProjectDetail, type ProjectHistory } from "../api";
+import { CategorySelect } from "../components/CategorySelect";
 import { RevisionTimeline } from "../components/History";
 import { Icon } from "../components/Icon";
 import { JobCard } from "../components/JobCard";
 import { ModelViewer } from "../components/ModelViewer";
-import { ConfirmButton, DropZone, Empty, ErrorBox, Loading, Modal, Thumb, useToast } from "../components/ui";
+import { ConfirmButton, DropZone, Empty, ErrorBox, Loading, Modal, TagInput, Thumb, useToast } from "../components/ui";
 import { basename, bytes, dateTime, relative } from "../format";
 import { useApi, useDocumentTitle, useLocalStorage } from "../hooks";
 import { useLive } from "../live";
@@ -29,6 +30,8 @@ export default function ProjectDetailPage() {
   const [merging, setMerging] = useState(false);
   const [view, setView] = useLocalStorage<"timeline" | "grid">("layerlog.project.view", "timeline");
   const history = useApi<ProjectHistory>(`/projects/${id}/history`, [live.projectsVersion, live.jobsVersion]);
+  const categories = useApi<CategoryList>("/categories", [live.libraryVersion]);
+  const tagSuggestions = useApi<{ name: string }[]>("/tags", [live.libraryVersion]);
   useDocumentTitle(project?.name ?? "Project");
 
   const groups = useMemo(() => {
@@ -111,6 +114,31 @@ export default function ProjectDetailPage() {
             )}
           </div>
           {project.description && <p className="muted" style={{ margin: 0, maxWidth: 720 }}>{project.description}</p>}
+          <div className="organize-row">
+            <label className="row small" style={{ flexWrap: "nowrap" }}>
+              <Icon name="folder" size={15} className="faint" />
+              <CategorySelect
+                categories={categories.data?.categories ?? []}
+                value={project.category_id}
+                ariaLabel="Folder"
+                onChange={async (category_id) => {
+                  try {
+                    setData(await api.patch<ProjectDetail>(`/projects/${project.id}`, { category_id }));
+                    toast("Moved — its prints follow the model", "success");
+                  } catch (err) {
+                    toast((err as Error).message, "error");
+                  }
+                }}
+              />
+            </label>
+            <div className="organize-tags">
+              <TagInput
+                value={project.tags}
+                suggestions={tagSuggestions.data?.map((t) => t.name)}
+                onChange={async (tags) => setData(await api.patch<ProjectDetail>(`/projects/${project.id}`, { tags }))}
+              />
+            </div>
+          </div>
         </div>
         <div className="row">
           <button className="btn" onClick={() => setEditing(true)}>

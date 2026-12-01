@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, type Attachment, type Facets, type Filament, type JobBrief, type JobDetail, type Lineage, type Printer, type ProjectBrief, type ProjectDetail } from "../api";
+import { api, type Attachment, type CategoryList, type Facets, type Filament, type JobBrief, type JobDetail, type Lineage, type Printer, type ProjectBrief, type ProjectDetail } from "../api";
 import { ChangeList } from "../components/History";
+import { CategorySelect, categoryPath } from "../components/CategorySelect";
 import { Icon } from "../components/Icon";
 import { ModelViewer } from "../components/ModelViewer";
 import { ConfirmButton, DropZone, Empty, ErrorBox, Loading, Modal, ResultBadge, Stars, Swatch, Tabs, TagInput, Thumb, Toggle, useToast } from "../components/ui";
@@ -615,6 +616,7 @@ function FilamentModal({ job, filament, onClose, onSaved }: { job: JobDetail; fi
 function ReviewPanel({ job, patch }: { job: JobDetail; patch: (b: Record<string, unknown>) => Promise<void> }) {
   const live = useLive();
   const facets = useApi<Facets>("/jobs/facets", [live.jobsVersion]);
+  const categories = useApi<CategoryList>("/categories", [live.libraryVersion]);
   const [notes, setNotes] = useState(job.notes ?? "");
   const [reason, setReason] = useState(job.failure_reason ?? "");
   useEffect(() => setNotes(job.notes ?? ""), [job.id, job.notes]);
@@ -661,6 +663,30 @@ function ReviewPanel({ job, patch }: { job: JobDetail; patch: (b: Record<string,
       <div className="field">
         <span>Rating</span>
         <Stars value={job.rating} onChange={(v) => patch({ rating: v ?? 0 })} size={20} />
+      </div>
+      <div className="field">
+        <span>
+          Folder{" "}
+          <span className="field-hint">
+            {job.project ? "Prints follow their model's folder unless you pick a different one here." : "Where this print lives in the Library."}
+          </span>
+        </span>
+        <div className="row" style={{ flexWrap: "nowrap" }}>
+          <CategorySelect
+            className="select grow"
+            categories={categories.data?.categories ?? []}
+            value={job.category_id}
+            onChange={(v) => patch({ category_id: v })}
+            noneLabel={
+              job.project
+                ? `Same as model (${categoryPath(categories.data?.categories, job.project.category_id) || "Uncategorized"})`
+                : "Uncategorized"
+            }
+          />
+          <Link className="btn btn-sm btn-ghost" to={job.category ? `/library?c=${job.category.id}` : "/library?c=uncategorized"} title="Show in Library">
+            <Icon name="folder" size={14} />
+          </Link>
+        </div>
       </div>
       <div className="field">
         <span>Tags</span>

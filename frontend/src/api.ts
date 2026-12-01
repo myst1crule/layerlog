@@ -46,6 +46,8 @@ export interface JobBrief {
   tags: string[];
   project_id: number | null;
   project_name: string | null;
+  category_id: number | null;
+  effective_category_id: number | null;
   timelapse_state: string;
   archive_state: string;
   layer_height: number | null;
@@ -119,13 +121,15 @@ export interface JobDetail extends Omit<JobBrief, "filaments"> {
   gcode: { id: number; size: number; mime: string; url: string; sha256: string } | null;
   filaments: Filament[];
   attachments: Attachment[];
-  project: { id: number; name: string } | null;
+  project: { id: number; name: string; category_id: number | null } | null;
   project_file: ModelFile | null;
   link_source: string | null;
   settings_summary: SummaryRow[];
   has_settings: boolean;
   printer_online: boolean;
   spool_ids: number[];
+  category: { id: number; path: CategoryRef[] } | null;
+  category_source: "print" | "model" | null;
   created_at: number;
   updated_at: number;
 }
@@ -184,6 +188,7 @@ export interface ProjectBrief {
   job_count: number;
   revision_count: number;
   auto_created: boolean;
+  category_id: number | null;
   last_printed: number | null;
   thumbnail_url: string | null;
   created_at: number;
@@ -193,6 +198,63 @@ export interface ProjectBrief {
 export interface ProjectDetail extends ProjectBrief {
   files: ModelFile[];
   jobs: JobBrief[];
+}
+
+export interface CategoryRef {
+  id: number;
+  name: string;
+}
+
+export interface Category {
+  id: number;
+  name: string;
+  parent_id: number | null;
+  color: string | null;
+  path: CategoryRef[];
+  child_count: number;
+  model_count: number;
+  print_count: number;
+  direct_model_count: number;
+  direct_print_count: number;
+}
+
+export interface CategoryList {
+  categories: Category[];
+  uncategorized: { model_count: number; print_count: number };
+}
+
+export interface Folder {
+  id: number | null;
+  virtual?: "uncategorized";
+  name: string;
+  color: string | null;
+  parent_id?: number | null;
+  child_count: number;
+  model_count: number;
+  print_count: number;
+  thumbnails: string[];
+}
+
+export interface LibraryListing {
+  location: {
+    type: "root" | "category" | "uncategorized" | "model" | "tag" | "search" | "all";
+    category?: Category;
+    model?: { id: number; name: string; category_id: number | null };
+    tag?: string;
+    q?: string;
+  };
+  path: CategoryRef[];
+  mode: "models" | "prints";
+  folders: Folder[];
+  models: ProjectBrief[];
+  prints: JobBrief[];
+  total_prints: number;
+}
+
+export interface TagInfo {
+  name: string;
+  print_count: number;
+  model_count: number;
 }
 
 export interface Change {

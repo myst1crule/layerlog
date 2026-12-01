@@ -22,6 +22,7 @@ For every print on every printer:
 | **Timelapse** | The video and preview frame from [moonraker-timelapse](https://github.com/mainsail-crew/moonraker-timelapse), copied once rendering finishes. |
 | **Finish snapshot** | A webcam still taken when the print ends. |
 | **Models** | Projects hold the **original** files (STL/3MF/OBJ/STEP as downloaded) and your **edited** versions (saved OrcaSlicer 3MF projects), with version history and a 3D preview in the browser. Prints are linked to the project, and to the version that existed when they started. |
+| **Library** | A file browser for everything you've printed. Folders nest as deep as you like (Functional › Electronics), and models open like folders to show their prints. Drag items onto folders or select several and move or tag them at once. Filing a model files all its prints, including future reprints, and single prints can be filed somewhere else. Tags work on prints and models and can be renamed, merged or deleted everywhere at once. See [Library](#library). |
 | **Your notes** | Good/failed override, failure reason, 1–5 star rating, tags, free-form notes and photos. |
 | **Live status** | Progress, layer, ETA and temperatures for every printer, updated in real time. |
 | **Statistics** | Prints per month, success rate, hours, filament by material, the colors you use, when you start prints, why prints fail. |
@@ -120,6 +121,32 @@ Inside a project:
 
 Set `LAYERLOG_AUTO_PROJECTS=false` to group only prints that match a project you created
 or an inbox folder.
+
+## Library
+
+**Library** in the sidebar is a file browser for all your prints:
+
+- **Folders** (categories) nest as deep as you need, for example *Functional › Electronics*
+  or *Printer parts › Voron*. Each folder shows how many models and prints it holds, counting
+  its sub-folders, with a preview of the latest prints. Give a folder a color to spot it in
+  the tree.
+- **Models open like folders.** Put a model in a folder and all of its prints, past and
+  future, are filed there too. A single print can be moved somewhere else on its own;
+  moving it back to its model's folder makes it follow the model again. New models land in
+  **Uncategorized**, which works as a to-sort pile.
+- **Tags** go on prints and models. A print counts as tagged when its model is. Rename a
+  tag (renaming onto an existing tag merges the two) or delete it from the tag list in the
+  sidebar.
+- **Browsing:** grid or list view, sorting, *Models* or *Prints* mode, search across
+  everything, **All prints** for a flat list, and a details pane for the selected item.
+- **Organising:** drag items onto a folder (in the grid, the tree or the breadcrumbs). Or
+  select several items (Ctrl/⌘-click, Shift-click, or the checkboxes) and use **Move to…**
+  or **Tags…**. Folders can be dragged into other folders.
+- **Keyboard:** arrow keys move the selection, Enter opens, Backspace goes up a level,
+  Ctrl/⌘-A selects everything.
+
+The folder and tags of a print or model can also be changed from its own page, and **Print
+history** can be filtered by folder (sub-folders included) or tag.
 
 ## Model files and the inbox
 

@@ -8,6 +8,7 @@ interface LiveState {
   jobsVersion: number;
   projectsVersion: number;
   printersVersion: number;
+  libraryVersion: number;
 }
 
 const LiveContext = createContext<LiveState>({
@@ -16,6 +17,7 @@ const LiveContext = createContext<LiveState>({
   jobsVersion: 0,
   projectsVersion: 0,
   printersVersion: 0,
+  libraryVersion: 0,
 });
 
 export function LiveProvider({ children }: { children: ReactNode }) {
@@ -25,8 +27,14 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     jobsVersion: 0,
     projectsVersion: 0,
     printersVersion: 0,
+    libraryVersion: 0,
   });
-  const pending = useRef<{ jobs: boolean; projects: boolean; timer: number | null }>({ jobs: false, projects: false, timer: null });
+  const pending = useRef<{ jobs: boolean; projects: boolean; library: boolean; timer: number | null }>({
+    jobs: false,
+    projects: false,
+    library: false,
+    timer: null,
+  });
 
   const flush = useCallback(() => {
     const p = pending.current;
@@ -35,13 +43,15 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       ...s,
       jobsVersion: p.jobs ? s.jobsVersion + 1 : s.jobsVersion,
       projectsVersion: p.projects ? s.projectsVersion + 1 : s.projectsVersion,
+      libraryVersion: p.library ? s.libraryVersion + 1 : s.libraryVersion,
     }));
     p.jobs = false;
     p.projects = false;
+    p.library = false;
   }, []);
 
   const schedule = useCallback(
-    (what: "jobs" | "projects") => {
+    (what: "jobs" | "projects" | "library") => {
       const p = pending.current;
       p[what] = true;
       if (p.timer === null) p.timer = window.setTimeout(flush, 400);
@@ -66,12 +76,18 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       });
     });
     for (const name of ["job_updated", "job_deleted", "jobs_synced"]) {
-      source.addEventListener(name, () => schedule("jobs"));
+      source.addEventListener(name, () => {
+        schedule("jobs");
+        schedule("library");
+      });
     }
-    source.addEventListener("projects_changed", () => {
-      schedule("projects");
-      schedule("jobs");
-    });
+    for (const name of ["projects_changed", "library_changed"]) {
+      source.addEventListener(name, () => {
+        schedule("projects");
+        schedule("jobs");
+        schedule("library");
+      });
+    }
     return () => source.close();
   }, [schedule]);
 

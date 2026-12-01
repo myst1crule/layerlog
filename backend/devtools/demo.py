@@ -76,6 +76,40 @@ def _live_print_loop(sim: Sim, port: int) -> None:
         time.sleep(20)
 
 
+def _organize(api: httpx.Client) -> None:
+    """Put the demo models into folders and add a few tags, once the history import has run."""
+    deadline = time.time() + 30
+    projects: dict[str, int] = {}
+    while time.time() < deadline and len(projects) < 8:
+        time.sleep(1)
+        projects = {p["name"]: p["id"] for p in api.get("/projects").json()}
+
+    def folder(name: str, parent: int | None = None, color: str | None = None) -> int:
+        return api.post("/categories", json={"name": name, "parent_id": parent, "color": color}).json()["id"]
+
+    calibration = folder("Calibration", color="#eab308")
+    functional = folder("Functional", color="#3b82f6")
+    electronics = folder("Electronics", functional)
+    organizers = folder("Organizers", functional)
+    clips = folder("Clips & hooks", functional)
+    printer_parts = folder("Printer parts", color="#f97316")
+    decor = folder("Decor", color="#ec4899")
+    placement = {
+        "3DBenchy": calibration, "Voron_Cube": calibration, "raspberry_pi_case": electronics,
+        "gridfinity_bin_2x3": organizers, "cable clip x8": clips, "filament spool holder": printer_parts,
+        "planter low poly": decor,
+    }
+    for name, category in placement.items():
+        if name in projects:
+            api.post("/library/move", json={"projects": [projects[name]], "category_id": category})
+    tags = {"planter low poly": ["gift"], "gridfinity_bin_2x3": ["workshop"], "cable clip x8": ["workshop", "desk"]}
+    for name, values in tags.items():
+        if name in projects:
+            api.post("/library/tags", json={"projects": [projects[name]], "add": values})
+    best = [j["id"] for j in api.get("/jobs", params={"result": "success", "limit": 6}).json()["items"]]
+    api.post("/library/tags", json={"jobs": best[:3], "add": ["favorite"]})
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000)
@@ -105,6 +139,7 @@ def main() -> None:
     for name, port, *_ in PRINTERS:
         api.post("/printers", json={"name": name, "url": f"http://127.0.0.1:{port}"})
     threading.Thread(target=_live_print_loop, args=sims[0], daemon=True).start()
+    _organize(api)
     print(f"Layerlog demo running at http://127.0.0.1:{args.port}  (Ctrl+C to stop)")
     try:
         while not server.should_exit:

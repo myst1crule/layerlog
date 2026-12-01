@@ -6,6 +6,7 @@ import ComparePage from "./pages/Compare";
 import Dashboard from "./pages/Dashboard";
 import JobDetailPage from "./pages/JobDetail";
 import JobsPage from "./pages/Jobs";
+import LibraryPage from "./pages/Library";
 import PrintersPage from "./pages/Printers";
 import ProjectDetailPage from "./pages/ProjectDetail";
 import ProjectsPage from "./pages/Projects";
@@ -13,6 +14,7 @@ import StatsPage from "./pages/Stats";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: "dashboard", end: true },
+  { to: "/library", label: "Library", icon: "folder" },
   { to: "/jobs", label: "Print history", icon: "history" },
   { to: "/projects", label: "Projects", icon: "projects" },
   { to: "/stats", label: "Statistics", icon: "stats" },
@@ -93,6 +95,7 @@ export default function App() {
       <main className="main">
         <Routes>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/library" element={<LibraryPage />} />
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/jobs/:id" element={<JobDetailPage />} />
           <Route path="/compare" element={<ComparePage />} />
