@@ -1,0 +1,220 @@
+"""Flatten a 3MF (including OrcaSlicer/Bambu production-extension files) into a binary STL.
+
+The browser previewer only needs triangles, and three.js' 3MF loader does not follow
+``p:path`` component references, so we resolve the build here once and cache the result.
+"""
+
+from __future__ import annotations
+
+import math
+import struct
+import zipfile
+from array import array
+from dataclasses import dataclass
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+from .threemf import root_model_path
+
+PROD_NS = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
+MAX_TRIANGLES = 6_000_000
+
+Matrix = tuple[float, ...]  # 12 values, 3MF row-vector order: m00 m01 m02 m10 ... m32
+IDENTITY: Matrix = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+
+
+class MeshError(Exception):
+    pass
+
+
+@dataclass
+class _Mesh:
+    vertices: array  # flat xyz
+    triangles: array  # flat v1 v2 v3
+
+
+@dataclass
+class _Components:
+    items: list[tuple[str, str, Matrix]]  # (model path, object id, transform)
+
+
+def _parse_matrix(text: str | None) -> Matrix:
+    if not text:
+        return IDENTITY
+    try:
+        values = tuple(float(v) for v in text.split())
+    except ValueError:
+        return IDENTITY
+    return values if len(values) == 12 else IDENTITY
+
+
+def _compose(inner: Matrix, outer: Matrix) -> Matrix:
+    """Matrix for applying ``inner`` first, then ``outer`` (row-vector convention)."""
+    a, b = inner, outer
+    out = []
+    for r in range(4):
+        row = (a[r * 3], a[r * 3 + 1], a[r * 3 + 2], 1.0 if r == 3 else 0.0)
+        for c in range(3):
+            out.append(row[0] * b[c] + row[1] * b[3 + c] + row[2] * b[6 + c] + row[3] * b[9 + c])
+    return tuple(out)
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+class _ModelReader:
+    def __init__(self, zf: zipfile.ZipFile) -> None:
+        self.zf = zf
+        self.names = {n.lstrip("/"): n for n in zf.namelist()}
+        self.objects: dict[tuple[str, str], _Mesh | _Components] = {}
+        self.loaded: set[str] = set()
+        self.build: list[tuple[str, str, Matrix]] = []
+
+    def load(self, path: str, collect_build: bool = False) -> None:
+        path = path.lstrip("/")
+        if path in self.loaded:
+            return
+        self.loaded.add(path)
+        real = self.names.get(path)
+        if real is None:
+            raise MeshError(f"3MF references missing part {path}")
+        current_id: str | None = None
+        verts: array | None = None
+        tris: array | None = None
+        comps: list[tuple[str, str, Matrix]] | None = None
+        container = None  # current <vertices>/<triangles> element; children are dropped as read
+        with self.zf.open(real) as fh:
+            for event, elem in ET.iterparse(fh, events=("start", "end")):
+                tag = _local(elem.tag)
+                if event == "start":
+                    if tag == "object":
+                        current_id = elem.get("id")
+                        verts, tris, comps = None, None, None
+                    elif tag == "mesh":
+                        verts, tris = array("d"), array("l")
+                    elif tag == "components":
+                        comps = []
+                    elif tag in ("vertices", "triangles"):
+                        container = elem
+                    continue
+                if tag == "vertex" and verts is not None:
+                    verts.extend((float(elem.get("x", 0)), float(elem.get("y", 0)), float(elem.get("z", 0))))
+                    if container is not None and len(container):
+                        del container[-1]
+                elif tag == "triangle" and tris is not None:
+                    tris.extend((int(elem.get("v1", 0)), int(elem.get("v2", 0)), int(elem.get("v3", 0))))
+                    if container is not None and len(container):
+                        del container[-1]
+                elif tag in ("vertices", "triangles"):
+                    container = None
+                elif tag == "component" and comps is not None:
+                    ref_path = elem.get(f"{{{PROD_NS}}}path") or path
+                    comps.append((ref_path.lstrip("/"), elem.get("objectid", ""), _parse_matrix(elem.get("transform"))))
+                elif tag == "object" and current_id is not None:
+                    if verts is not None and tris is not None:
+                        self.objects[(path, current_id)] = _Mesh(verts, tris)
+                    elif comps is not None:
+                        self.objects[(path, current_id)] = _Components(comps)
+                    current_id = None
+                    elem.clear()
+                elif tag == "item" and collect_build:
+                    ref_path = elem.get(f"{{{PROD_NS}}}path") or path
+                    if elem.get("printable", "1") != "0":
+                        self.build.append((ref_path.lstrip("/"), elem.get("objectid", ""), _parse_matrix(elem.get("transform"))))
+
+    def resolve(self, path: str, object_id: str, transform: Matrix, depth: int = 0):
+        if depth > 16:
+            raise MeshError("component nesting too deep")
+        self.load(path)
+        obj = self.objects.get((path, object_id))
+        if obj is None:
+            return
+        if isinstance(obj, _Mesh):
+            yield obj, transform
+        else:
+            for sub_path, sub_id, sub_transform in obj.items:
+                yield from self.resolve(sub_path, sub_id, _compose(sub_transform, transform), depth + 1)
+
+
+@dataclass
+class MeshStats:
+    triangles: int
+    min: tuple[float, float, float]
+    max: tuple[float, float, float]
+
+
+def threemf_to_stl(src: Path, dest: Path) -> MeshStats:
+    with zipfile.ZipFile(src) as zf:
+        reader = _ModelReader(zf)
+        root = root_model_path(zf)
+        reader.load(root, collect_build=True)
+        instances = list(_iter_instances(reader))
+        total = sum(len(mesh.triangles) // 3 for mesh, _ in instances)
+        if total == 0:
+            raise MeshError("no printable geometry found")
+        if total > MAX_TRIANGLES:
+            raise MeshError(f"model too large to preview ({total:,} triangles)")
+        return _write_stl(dest, instances, total)
+
+
+def _iter_instances(reader: _ModelReader):
+    if reader.build:
+        for path, object_id, transform in reader.build:
+            yield from reader.resolve(path, object_id, transform)
+    else:  # no build section: show every mesh object untransformed
+        for (path, object_id), obj in list(reader.objects.items()):
+            if isinstance(obj, _Mesh):
+                yield obj, IDENTITY
+
+
+def _write_stl(dest: Path, instances, total: int) -> MeshStats:
+    pack = struct.Struct("<12fH").pack
+    lo = [math.inf] * 3
+    hi = [-math.inf] * 3
+    with open(dest, "wb") as out:
+        out.write(b"Layerlog preview".ljust(80, b"\0"))
+        out.write(struct.pack("<I", total))
+        buf = bytearray()
+        written = 0
+        for mesh, m in instances:
+            v = mesh.vertices
+            count = len(v) // 3
+            # transform all vertices once
+            tv = array("d", bytes(8 * len(v)))
+            for i in range(count):
+                x, y, z = v[i * 3], v[i * 3 + 1], v[i * 3 + 2]
+                tx = x * m[0] + y * m[3] + z * m[6] + m[9]
+                ty = x * m[1] + y * m[4] + z * m[7] + m[10]
+                tz = x * m[2] + y * m[5] + z * m[8] + m[11]
+                tv[i * 3], tv[i * 3 + 1], tv[i * 3 + 2] = tx, ty, tz
+                if tx < lo[0]: lo[0] = tx
+                if ty < lo[1]: lo[1] = ty
+                if tz < lo[2]: lo[2] = tz
+                if tx > hi[0]: hi[0] = tx
+                if ty > hi[1]: hi[1] = ty
+                if tz > hi[2]: hi[2] = tz
+            t = mesh.triangles
+            for j in range(0, len(t), 3):
+                a, b, c = t[j] * 3, t[j + 1] * 3, t[j + 2] * 3
+                if max(a, b, c) + 2 >= len(tv):
+                    continue
+                ax, ay, az = tv[a], tv[a + 1], tv[a + 2]
+                bx, by, bz = tv[b], tv[b + 1], tv[b + 2]
+                cx, cy, cz = tv[c], tv[c + 1], tv[c + 2]
+                ux, uy, uz = bx - ax, by - ay, bz - az
+                wx, wy, wz = cx - ax, cy - ay, cz - az
+                nx, ny, nz = uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx
+                length = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+                buf += pack(nx / length, ny / length, nz / length, ax, ay, az, bx, by, bz, cx, cy, cz, 0)
+                written += 1
+                if len(buf) > 4 * 1024 * 1024:
+                    out.write(buf)
+                    buf.clear()
+        out.write(buf)
+        if written != total:
+            out.seek(80)
+            out.write(struct.pack("<I", written))
+    if lo[0] is math.inf:
+        lo = hi = [0.0, 0.0, 0.0]
+    return MeshStats(written, tuple(lo), tuple(hi))  # type: ignore[arg-type]

@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+build/
+
+# Node
+node_modules/
+frontend/dist/
+
+# Runtime data
+data/
+inbox/
