@@ -21,6 +21,7 @@ class AppContext:
         from .services.jobs import JobService
         from .services.parts import PartService
         from .services.projects import ProjectService
+        from .services.slices import SliceService
 
         self.settings = settings
         settings.data_dir.mkdir(parents=True, exist_ok=True)
@@ -31,6 +32,7 @@ class AppContext:
         self.jobs = JobService(self)
         self.projects = ProjectService(self)
         self.parts = PartService(self)
+        self.slices = SliceService(self)
         self.inbox = InboxWatcher(self)
         self._tasks: set[asyncio.Task] = set()
 

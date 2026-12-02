@@ -79,7 +79,7 @@ export interface ModelFile {
   role: "original" | "edited";
   version: number;
   ext: string;
-  source: "upload" | "inbox";
+  source: "upload" | "inbox" | "orca";
   source_path: string | null;
   source_mtime: number | null;
   size: number | null;
@@ -124,6 +124,14 @@ export interface JobDetail extends Omit<JobBrief, "filaments"> {
   project: { id: number; name: string; category_id: number | null } | null;
   project_file: ModelFile | null;
   link_source: string | null;
+  slice: {
+    id: number;
+    sliced_at: number;
+    match: "hash" | "name";
+    project_dirty: boolean;
+    project_path: string | null;
+    slicer_version: string | null;
+  } | null;
   settings_summary: SummaryRow[];
   has_settings: boolean;
   printer_online: boolean;
@@ -132,6 +140,35 @@ export interface JobDetail extends Omit<JobBrief, "filaments"> {
   category_source: "print" | "model" | null;
   created_at: number;
   updated_at: number;
+}
+
+/** One object inside a 3MF (its copies share an index). */
+export interface ModelObject {
+  index: number;
+  name: string;
+  instances: number;
+  triangles: number;
+  size: [number, number, number];
+}
+
+/** A slice reported by the OrcaSlicer plugin. */
+export interface SliceInfo {
+  id: number;
+  sliced_at: number;
+  received_at: number;
+  output_name: string;
+  gcode_sha256: string | null;
+  host: string | null;
+  slicer_version: string | null;
+  project_id: number | null;
+  project_name: string | null;
+  project_path: string | null;
+  project_dirty: boolean;
+  project_file: { id: number; name: string; version: number } | null;
+  objects: string[];
+  status: "waiting" | "linked" | "mismatch" | "no_project";
+  note: string | null;
+  job_ids: number[];
 }
 
 export interface PrinterStatus {

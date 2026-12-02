@@ -323,3 +323,41 @@ def stl_cube(size: float = 20.0) -> bytes:
             out += struct.pack("<3f", x * size, y * size, z * size)
         out += b"\0\0"
     return bytes(out)
+
+
+def orca_3mf_plate(objects: list[tuple[str, int, float]], *, title: str = "Plate") -> bytes:
+    """An OrcaSlicer-style 3MF with several objects (name, copies, cube size) on one plate."""
+    core = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+    prod = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
+    root_objects, items, sub_objects, settings = [], [], [], []
+    for n, (name, copies, size) in enumerate(objects):
+        mesh_id, object_id = n + 1, 100 + n
+        sub_objects.append(f'<object id="{mesh_id}" type="model">{_mesh_xml(size)}</object>')
+        root_objects.append(
+            f'<object id="{object_id}" type="model"><components>'
+            f'<component p:path="/3D/Objects/objects.model" objectid="{mesh_id}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>'
+            f"</components></object>")
+        for c in range(copies):
+            items.append(f'<item objectid="{object_id}" transform="1 0 0 0 1 0 0 0 1 {20 + c * 40} {20 + n * 40} 0" printable="1"/>')
+        settings.append(f'<object id="{object_id}"><metadata key="name" value="{name}"/>'
+                        f'<part id="1" subtype="normal_part"><metadata key="name" value="{name}"/>'
+                        f'<metadata key="source_file" value="{name}"/></part></object>')
+    root_model = (f'<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="{core}" xmlns:p="{prod}" '
+                  f'requiredextensions="p"><metadata name="Application">OrcaSlicer-2.5.1</metadata>'
+                  f'<metadata name="Title">{title}</metadata><resources>{"".join(root_objects)}</resources>'
+                  f'<build>{"".join(items)}</build></model>')
+    sub_model = (f'<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="{core}" xmlns:p="{prod}">'
+                 f'<resources>{"".join(sub_objects)}</resources><build/></model>')
+    rels = ('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+            "</Relationships>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        zf.writestr("_rels/.rels", rels)
+        zf.writestr("3D/3dmodel.model", root_model)
+        zf.writestr("3D/Objects/objects.model", sub_model)
+        zf.writestr("Metadata/model_settings.config", f'<?xml version="1.0" encoding="UTF-8"?><config>{"".join(settings)}</config>')
+        zf.writestr("Metadata/project_settings.config", '{"layer_height": "0.2", "filament_type": ["ABS"]}')
+        zf.writestr("Metadata/plate_1.png", png(64, 64, "#DC2626"))
+    return buf.getvalue()

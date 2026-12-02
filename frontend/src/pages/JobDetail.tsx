@@ -5,6 +5,7 @@ import { ChangeList } from "../components/History";
 import { JobPartsPanel } from "../components/Parts";
 import { CategorySelect, categoryPath } from "../components/CategorySelect";
 import { Icon } from "../components/Icon";
+import { fileDownloadUrl, isProjectFile, ObjectToggle, ObjectTree, objectStlUrl, plateObjectName } from "../components/ModelFiles";
 import { ModelViewer } from "../components/ModelViewer";
 import { ConfirmButton, DropZone, Empty, ErrorBox, Loading, Modal, ResultBadge, Stars, Swatch, Tabs, TagInput, Thumb, Toggle, useToast } from "../components/ui";
 import { basename, bytes, dateTime, duration, FAILURE_REASONS, grams, meters, money, relative } from "../format";
@@ -710,11 +711,13 @@ function ReviewPanel({ job, patch }: { job: JobDetail; patch: (b: Record<string,
 
 function ProjectPanel({ job, patch }: { job: JobDetail; patch: (b: Record<string, unknown>) => Promise<void> }) {
   const [editing, setEditing] = useState(false);
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useState<{ index: number | null; name?: string } | null>(null);
+  const [treeOpen, setTreeOpen] = useState(true);
   const project = useApi<ProjectDetail>(job.project ? `/projects/${job.project.id}` : null, [job.project?.id]);
   const originals = project.data?.files.filter((f) => f.role === "original") ?? [];
   const latestOriginals = originals.filter((f, i, all) => all.findIndex((g) => g.name === f.name) === i);
   const pf = job.project_file;
+  const slice = job.slice;
   return (
     <div className="panel">
       <div className="panel-title">
@@ -725,8 +728,8 @@ function ProjectPanel({ job, patch }: { job: JobDetail; patch: (b: Record<string
       </div>
       {!job.project ? (
         <div className="muted small">
-          Not linked to a project. Projects hold the original models and the edited slicer project (3MF) used for a print — link one, or drop
-          files into the inbox folder and Layerlog will match them automatically.
+          Not linked to a project. Projects hold the original models and the edited slicer project (3MF) used for a print — link one, install the
+          OrcaSlicer plugin (Printers page) to have it done for you, or drop files into the inbox folder.
         </div>
       ) : (
         <div className="stack" style={{ gap: 12 }}>
@@ -735,33 +738,63 @@ function ProjectPanel({ job, patch }: { job: JobDetail; patch: (b: Record<string
               <Icon name="projects" size={15} /> {job.project.name}
             </Link>
             {job.link_source === "auto" && <span className="source-pill">auto-linked</span>}
+            {job.link_source === "slicer" && (
+              <span className="source-pill" title="Saved by the Layerlog plugin in OrcaSlicer when this G-code was sliced">
+                from OrcaSlicer
+              </span>
+            )}
           </div>
           {pf && (
-            <div className="file-item" style={{ cursor: "default" }}>
-              {pf.thumbnail_url ? <Thumb src={pf.thumbnail_url} alt="" /> : <span className="file-ext">{pf.ext.slice(1)}</span>}
-              <div style={{ minWidth: 0 }}>
-                <div className="strong ellipsis">{pf.name}</div>
-                <div className="muted small">
-                  Edited project · v{pf.version} · {bytes(pf.size)}
+            <div>
+              <div className="file-item" style={{ cursor: "default" }}>
+                {pf.thumbnail_url ? <Thumb src={pf.thumbnail_url} alt="" /> : <span className="file-ext">{pf.ext.slice(1)}</span>}
+                <div style={{ minWidth: 0 }}>
+                  <div className="strong ellipsis">{pf.name}</div>
+                  <div className="muted small">
+                    Edited project · v{pf.version} · {bytes(pf.size)}
+                    {isProjectFile(pf) && (
+                      <>
+                        {" · "}
+                        <ObjectToggle open={treeOpen} count={pf.info?.objects?.length ?? 0} onToggle={() => setTreeOpen(!treeOpen)} />
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 2 }}>
+                  {pf.previewable && (
+                    <button className="icon-btn" onClick={() => setPreview({ index: null })} aria-label="3D preview">
+                      <Icon name="cube" size={16} />
+                    </button>
+                  )}
+                  <a className="icon-btn" href={fileDownloadUrl(pf)} aria-label="Download">
+                    <Icon name="download" size={16} />
+                  </a>
                 </div>
               </div>
-              <div className="row" style={{ gap: 2 }}>
-                {pf.previewable && (
-                  <button className="icon-btn" onClick={() => setPreview(true)} aria-label="3D preview">
-                    <Icon name="cube" size={16} />
-                  </button>
-                )}
-                <a className="icon-btn" href={`${pf.url}?download=1&name=${encodeURIComponent(basename(pf.name))}`} aria-label="Download">
-                  <Icon name="download" size={16} />
-                </a>
-              </div>
+              {isProjectFile(pf) && treeOpen && <ObjectTree file={pf} marked={job.objects.map(plateObjectName)} limit={12} onSelect={(index, o) => setPreview({ index, name: o.name })} />}
+            </div>
+          )}
+          {slice && (
+            <div className="muted small">
+              Sliced {dateTime(slice.sliced_at)}
+              {slice.slicer_version ? ` in OrcaSlicer ${slice.slicer_version}` : ""} · matched by{" "}
+              {slice.match === "hash" ? "identical G-code" : "file name"}
+            </div>
+          )}
+          {slice?.project_dirty && (
+            <div className="notice notice-warn">
+              <Icon name="alert" size={16} />
+              <span>
+                The project had unsaved changes when this was sliced, so the 3MF here is the last saved version and may not match the print exactly.
+                Save before slicing to keep them in step.
+              </span>
             </div>
           )}
           {latestOriginals.length > 0 && (
             <div>
               <div className="file-group-title">Originals</div>
               {latestOriginals.map((f) => (
-                <a key={f.id} className="row small" style={{ padding: "3px 0" }} href={`${f.url}?download=1&name=${encodeURIComponent(basename(f.name))}`}>
+                <a key={f.id} className="row small" style={{ padding: "3px 0" }} href={fileDownloadUrl(f)}>
                   <Icon name="download" size={14} /> {f.name} <span className="muted">{bytes(f.size)}</span>
                 </a>
               ))}
@@ -771,8 +804,12 @@ function ProjectPanel({ job, patch }: { job: JobDetail; patch: (b: Record<string
       )}
       {editing && <LinkProjectModal job={job} onClose={() => setEditing(false)} patch={patch} />}
       {preview && pf && (
-        <Modal title={pf.name} onClose={() => setPreview(false)} wide>
-          <ModelViewer url={`/api/model-files/${pf.id}/preview`} format={pf.ext === ".obj" ? "obj" : "stl"} color={job.filaments[0]?.color_hex ?? undefined} />
+        <Modal title={preview.name ? `${pf.name} › ${preview.name}` : pf.name} onClose={() => setPreview(null)} wide>
+          <ModelViewer
+            url={preview.index === null ? `/api/model-files/${pf.id}/preview` : objectStlUrl(pf.id, preview.index)}
+            format={pf.ext === ".obj" ? "obj" : "stl"}
+            color={job.filaments[0]?.color_hex ?? undefined}
+          />
         </Modal>
       )}
     </div>

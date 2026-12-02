@@ -325,6 +325,8 @@ class JobService:
                 if conn.config.capture_timelapse and conn.has_timelapse:
                     await asyncio.to_thread(self._set_fields, job_id, timelapse_state="waiting")
                     self.ensure_timelapse_poller(conn)
+            # the OrcaSlicer plugin's record of this slice beats guessing the project from names
+            await asyncio.to_thread(self.ctx.slices.link_for_job, job_id)
             await asyncio.to_thread(self.ctx.projects.auto_link_job, job_id)
             await asyncio.to_thread(self.ctx.parts.assign_job, job_id)
             if conn.current_job_id == job_id:
