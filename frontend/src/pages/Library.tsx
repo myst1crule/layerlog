@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type Category, type CategoryList, type Folder, type JobBrief, type LibraryListing, type ProjectBrief, type TagInfo } from "../api";
 import { CategorySelect, categoryPath, descendants } from "../components/CategorySelect";
 import { Icon } from "../components/Icon";
+import { ModelFilesPanel } from "../components/ModelFiles";
 import { jobDuration } from "../components/JobCard";
 import { PartsMeter } from "../components/Parts";
 import { ConfirmButton, Empty, ErrorBox, FilamentDots, Loading, Modal, ResultBadge, Stars, TagInput, Thumb, useToast } from "../components/ui";
@@ -402,6 +403,7 @@ export default function LibraryPage() {
         )}
 
         {listing.error && <ErrorBox message={listing.error} onRetry={listing.reload} />}
+        {loc?.type === "model" && <ModelFilesPanel projectId={loc.model!.id} deps={[live.projectsVersion]} />}
         {!data ? (
           <Loading />
         ) : items.length === 0 ? (

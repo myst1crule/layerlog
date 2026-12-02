@@ -22,6 +22,7 @@ For every print on every printer:
 | **Timelapse** | The video and preview frame from [moonraker-timelapse](https://github.com/mainsail-crew/moonraker-timelapse), copied once rendering finishes. |
 | **Finish snapshot** | A webcam still taken when the print ends. |
 | **Models** | Projects hold the **original** files (STL/3MF/OBJ/STEP as downloaded) and your **edited** versions (saved OrcaSlicer 3MF projects), with version history and a 3D preview in the browser. Prints are linked to the project, and to the version that existed when they started. |
+| **The 3MF behind each print, automatically** | With the [OrcaSlicer plugin](#the-orcaslicer-plugin), every slice sends the project you sliced from, and the print it produces is linked to that exact version, matched by the G-code's fingerprint. A 3MF with many objects is **stored once**: its objects are listed beneath it like files in a folder, and each one can be previewed or downloaded as an STL that's generated from the 3MF when you ask for it. |
 | **Multi-part models** | A parts checklist per model, with quantities, groups and color roles. Successful prints tick parts off automatically, counting every copy on the plate. A "Builds in progress" card on the dashboard shows what's left. See [Multi-part models](#multi-part-models). |
 | **Library** | A file browser for everything you've printed. Folders nest as deep as you like (Functional › Electronics), and models open like folders to show their prints. Drag items onto folders or select several and move or tag them at once. Filing a model files all its prints, including future reprints, and single prints can be filed somewhere else. Tags work on prints and models and can be renamed, merged or deleted everywhere at once. See [Library](#library). |
 | **Your notes** | Good/failed override, failure reason, 1–5 star rating, tags, free-form notes and photos. |
@@ -108,15 +109,60 @@ download it. Either:
 You don't need to change how you print. Keep sending jobs from OrcaSlicer to Moonraker
 the normal way. Layerlog doesn't sit in between. A few settings make the records richer:
 
-1. **Keep the model name in the output filename.** The default filename format,
-   `{input_filename_base}…`, is what lets prints be matched to project files.
+1. **Install the [Layerlog plugin](#the-orcaslicer-plugin)** (OrcaSlicer 2.5+). It saves
+   the project file behind every slice, so you don't have to.
 2. **Turn on "Label objects"** (Process → Others) with `[exclude_object]` in Klipper. Object
-   names are stored with each print and also help with matching.
-3. **Save your projects into the inbox folder** (below). Each save becomes a new version of
-   the "edited" file, and each print links to the version that was current when it started.
+   names are stored with each print, show which objects of a project were on each plate, and
+   drive the parts checklist.
+3. **Keep the model name in the output filename.** The default filename format,
+   `{input_filename_base}…`, lets prints be matched to projects even without the plugin.
+4. **No plugin?** Save your projects into the [inbox folder](#model-files-and-the-inbox)
+   instead. Each save becomes a new version of the "edited" file, and each print links to the
+   version that was current when it started.
 
 Slicer settings come from the G-code itself, which already contains Orca's full config.
 That means settings are recorded even if you never save the project.
+
+### The OrcaSlicer plugin
+
+The plugin runs inside OrcaSlicer 2.5 or newer (which added Python plugins). After each
+slice it fingerprints the G-code (SHA-256) and sends that, the output file name and the
+project 3MF to Layerlog. When the G-code starts on a printer, Layerlog archives it, finds
+the slice with the same fingerprint, and attaches that 3MF to the print.
+
+**Install**
+
+1. In Layerlog, open **Printers → OrcaSlicer plugin → Download plugin**. The file
+   (`layerlog_sync.py`) is already set to the address you opened Layerlog at.
+2. In OrcaSlicer, open the Plugins dialog and install `layerlog_sync.py` as a local plugin.
+3. If OrcaSlicer runs on another computer and can't reach that address, or your Layerlog
+   needs a login, set `layerlog_url`, `username` and `password` in the plugin's Config tab.
+4. Run **Layerlog: test connection** once, and allow network access when OrcaSlicer asks.
+   The same Printers panel then lists every slice received and the print it was linked to.
+
+**How the files are kept**
+
+- The 3MF is stored once per distinct content. Slicing plate 2, 3 and 4 of the same saved
+  project adds nothing; saving a change and slicing again stores **version 2**.
+- The project page shows the 3MF with its objects nested beneath it. Click an object to see
+  it on its own in 3D, or download it as an STL. Those STLs are generated from the 3MF on
+  request and never stored. A print's page lists the same objects, with the ones that were
+  on that plate flagged.
+- If a print started before its slice arrived (say OrcaSlicer was offline), it's linked as
+  soon as the slice comes in. If Moonraker or a post-processor changed the file on the way,
+  it falls back to matching by file name, and the print page says so.
+- If the 3MF's objects and the print's objects have nothing in common, the 3MF isn't
+  attached and the slice is marked *Not linked*. This catches a wrong or stale project.
+
+**Things to know**
+
+- **Save before you slice.** Plugins can't export the project, so the plugin sends the
+  project as it was last saved. A print sliced from unsaved changes gets a warning on its
+  page. OrcaSlicer asks once per project file whether the plugin may read it.
+- Slicing is never slowed down or failed by the plugin: sending happens on a background
+  thread. If Layerlog is unreachable, slices wait in a queue in the plugin's own folder and
+  are sent when it's back.
+- Prints you link to a project by hand are never re-linked by the plugin.
 
 ## History across edits
 
@@ -281,6 +327,7 @@ Moonraker ──websocket── PrinterConnection ──► JobService ──►
                          notify_history_changed, filament/Spoolman, snapshot, timelapse,
                          timelapse & spool events auto-link to projects
 inbox/ ──scan──► ProjectService (3MF parsing, versions, 3MF→STL preview)
+OrcaSlicer plugin ──POST /api/slices──► SliceService (store 3MF once, link prints by G-code hash)
 Browser ◄── REST + Server-Sent Events ── FastAPI
 ```
 
@@ -294,4 +341,7 @@ Browser ◄── REST + Server-Sent Events ── FastAPI
 
 - Klipper/Moonraker printers only. Bambu Lab, OctoPrint and PrusaLink are not supported yet.
 - Cura's settings block isn't fully parsed: you get the basics from its header.
+- The OrcaSlicer plugin needs OrcaSlicer 2.5 or newer and only sees the project as last
+  saved (see [The OrcaSlicer plugin](#the-orcaslicer-plugin)). Bambu Studio, PrusaSlicer and
+  older OrcaSlicer versions can use the inbox folder instead.
 - The cost has no currency. It uses whatever unit your slicer or Spoolman prices are in.

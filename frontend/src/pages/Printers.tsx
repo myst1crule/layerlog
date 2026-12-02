@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { api, type Printer, type SystemInfo } from "../api";
+import { Link } from "react-router-dom";
+import { api, type Printer, type SliceInfo, type SystemInfo } from "../api";
 import { Icon } from "../components/Icon";
 import { connectionLabel } from "../components/PrinterCard";
 import { ConfirmButton, Empty, ErrorBox, Loading, Modal, Toggle, useToast } from "../components/ui";
@@ -132,8 +133,8 @@ export default function PrintersPage() {
         </div>
       )}
 
+      <OrcaPanel authEnabled={system.data?.auth_enabled ?? false} />
       {system.data && <SystemPanel system={system.data} reload={system.reload} />}
-      <OrcaHelp />
       {editing && <PrinterModal printer={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={printers.reload} />}
     </div>
   );
@@ -199,29 +200,109 @@ function SystemPanel({ system, reload }: { system: SystemInfo; reload: () => voi
   );
 }
 
-function OrcaHelp() {
+const SLICE_STATUS: Record<SliceInfo["status"], string> = {
+  linked: "Linked",
+  waiting: "Waiting for print",
+  mismatch: "Not linked",
+  no_project: "No project saved",
+};
+
+function OrcaPanel({ authEnabled }: { authEnabled: boolean }) {
+  const live = useLive();
+  const slices = useApi<SliceInfo[]>("/slices?limit=8", [live.projectsVersion, live.jobsVersion]);
+  const address = window.location.origin;
   return (
     <div className="panel">
-      <h2>Getting the most out of OrcaSlicer</h2>
+      <div className="panel-title">
+        <div>
+          <h2>OrcaSlicer plugin</h2>
+          <div className="muted small">
+            Saves the project (3MF) behind every slice automatically and attaches it to the print it produces. Needs OrcaSlicer 2.5 or newer.
+          </div>
+        </div>
+        <a className="btn btn-primary btn-sm" href={`/api/plugins/orcaslicer?url=${encodeURIComponent(address)}`} download="layerlog_sync.py">
+          <Icon name="download" size={14} /> Download plugin
+        </a>
+      </div>
       <ol className="steps">
         <li>
-          <strong>Send prints the usual way.</strong> Layerlog doesn't sit between OrcaSlicer and your printer: it archives the G-code from Moonraker the
-          moment a print starts, so every setting Orca embedded in the file is kept even if you delete or re-slice it later.
+          <strong>Download the plugin.</strong> It's already set to send to <span className="code">{address}</span>. If OrcaSlicer runs on another
+          computer and can't reach that address, change <span className="code">layerlog_url</span> in the plugin's Config tab.
         </li>
         <li>
-          <strong>Keep the model name in the output filename.</strong> Orca's default <span className="code">{"{input_filename_base}"}</span> format lets
-          Layerlog match prints to project files automatically.
+          <strong>Install it.</strong> In OrcaSlicer open the Plugins dialog and install <span className="code">layerlog_sync.py</span> as a local
+          plugin.
+        </li>
+        {authEnabled && (
+          <li>
+            <strong>Add your login.</strong> This Layerlog needs a password: fill in <span className="code">username</span> and{" "}
+            <span className="code">password</span> in the plugin's Config tab.
+          </li>
+        )}
+        <li>
+          <strong>Run “Layerlog: test connection”</strong> once from the Plugins menu, and allow network access when OrcaSlicer asks.
         </li>
         <li>
-          <strong>Save projects into the inbox.</strong> Point Orca's “Save project” at the folder mounted as the inbox (one sub-folder per model, with
-          downloads in an <span className="code">originals/</span> sub-folder). Each save becomes a new version, and each print is linked to the version
-          that existed when it started.
-        </li>
-        <li>
-          <strong>Enable “Label objects”</strong> (Others → Label objects, with <span className="code">[exclude_object]</span> in Klipper) — object names are
-          recorded for each print and also used for matching.
+          <strong>Save before you slice.</strong> The plugin sends the project as last saved (plugins can't export unsaved changes). OrcaSlicer asks once
+          per project file whether the plugin may read it.
         </li>
       </ol>
+      <div className="divider" style={{ margin: "14px 0 6px" }} />
+      <div className="file-group-title">Recent slices</div>
+      {slices.error && <div className="muted small">{slices.error}</div>}
+      {slices.data && slices.data.length === 0 && (
+        <div className="muted small">Nothing received yet. Once the plugin is installed, every slice appears here within a few seconds.</div>
+      )}
+      {slices.data && slices.data.length > 0 && (
+        <div className="slice-list">
+          {slices.data.map((sl) => (
+            <div key={sl.id} className="slice-row">
+              <div style={{ minWidth: 0 }}>
+                <div className="strong ellipsis" title={sl.output_name}>
+                  {sl.output_name}
+                </div>
+                <div className="muted small">
+                  {sl.project_id ? (
+                    <Link to={`/projects/${sl.project_id}`}>{sl.project_name}</Link>
+                  ) : (
+                    sl.project_name ?? "Unsaved project"
+                  )}
+                  {sl.project_file && ` · ${sl.project_file.name} v${sl.project_file.version}`}
+                  {sl.project_dirty && " · had unsaved changes"}
+                  {sl.job_ids.map((id) => (
+                    <span key={id}>
+                      {" · "}
+                      <Link to={`/jobs/${id}`}>print #{id}</Link>
+                    </span>
+                  ))}
+                </div>
+                {sl.note && <div className="muted small">{sl.note}</div>}
+              </div>
+              <div className="stack" style={{ gap: 3, alignItems: "flex-end" }}>
+                <span className={`slice-status slice-status-${sl.status}`}>{SLICE_STATUS[sl.status] ?? sl.status}</span>
+                <span className="faint small">{relative(sl.sliced_at)}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <details className="small" style={{ marginTop: 12 }}>
+        <summary className="muted">More OrcaSlicer tips</summary>
+        <ul className="steps" style={{ marginTop: 8 }}>
+          <li>
+            <strong>Enable “Label objects”</strong> (Others → Label objects, with <span className="code">[exclude_object]</span> in Klipper): object
+            names are recorded for each print and used for parts tracking and matching.
+          </li>
+          <li>
+            <strong>Keep the model name in the output filename.</strong> Orca's default <span className="code">{"{input_filename_base}"}</span> lets
+            Layerlog file prints under the right model even without the plugin.
+          </li>
+          <li>
+            <strong>No plugin?</strong> Save projects into the folder mounted as the inbox instead (one sub-folder per model, downloads in an{" "}
+            <span className="code">originals/</span> sub-folder).
+          </li>
+        </ul>
+      </details>
     </div>
   );
 }

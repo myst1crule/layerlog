@@ -9,6 +9,8 @@ Nothing here talks to real hardware. Data goes to ./demo-data (wiped on each sta
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import shutil
 import threading
 import time
@@ -75,6 +77,9 @@ def _objects(*names: tuple[str, int]) -> list[str]:
     return out
 
 
+SLICED: dict[str, tuple[str, float]] = {}  # G-code name -> (sha256, sliced at), as the plugin would report
+
+
 def _seed_build(sim: Sim) -> None:
     """A multi-part print in progress: some plates done, one failed, parts still to go."""
     now = time.time()
@@ -90,6 +95,7 @@ def _seed_build(sim: Sim) -> None:
                                   print_time=7200, filament_mm=9000, filament_g=27, footprint=(60, 45), height=40,
                                   body_lines=40)
         sim.add_file(filename, data, modified=start - 600)
+        SLICED[filename] = (hashlib.sha256(data).hexdigest(), start - 600)
         job = sim.new_job(filename, start)
         sim.finish_job(job, status, start + 7000, 1.0 if status == "completed" else 0.3)
 
@@ -110,6 +116,20 @@ def _live_print_loop(sim: Sim, port: int) -> None:
             client.post("/_sim/progress", params={"progress": min(0.999, 0.42 + step * 0.003)})
         client.post("/_sim/finish", params={"status": "completed"})
         time.sleep(20)
+
+
+def _send_slices(api: httpx.Client) -> None:
+    """What the OrcaSlicer plugin would have sent for the toolhead plates: one project file
+    (stored once) holding every object, plus a slice from an unsaved project."""
+    plate = samples.orca_3mf_plate([("[a]_main_body.stl", 1, 40), ("rear_cover.stl", 1, 30), ("[a]_front_cover.stl", 1, 35),
+                                    ("[a]_cw2_main_body.stl", 1, 30), ("latch_x2.stl", 2, 12)], title="Voron toolhead")
+    for filename, (sha, sliced_at) in sorted(SLICED.items(), key=lambda kv: kv[1][1]):
+        meta = {"output_name": filename, "gcode_sha256": sha, "sliced_at": sliced_at, "host": "http://127.0.0.1:7125",
+                "slicer_version": "2.5.1", "project_name": "Voron toolhead", "project_path": "/home/maker/projects/Voron toolhead.3mf"}
+        api.post("/slices", data={"meta": json.dumps(meta)},
+                 files={"project": ("Voron toolhead.3mf", plate, "application/octet-stream")})
+    api.post("/slices", data={"meta": json.dumps({"output_name": "Plate_1.gcode", "sliced_at": time.time() - 3600,
+                                                  "slicer_version": "2.5.1", "project_name": "Untitled"})})
 
 
 def _organize(api: httpx.Client) -> None:
@@ -180,6 +200,7 @@ def main() -> None:
         api.post("/printers", json={"name": name, "url": f"http://127.0.0.1:{port}"})
     threading.Thread(target=_live_print_loop, args=sims[0], daemon=True).start()
     _organize(api)
+    _send_slices(api)
     print(f"Layerlog demo running at http://127.0.0.1:{args.port}  (Ctrl+C to stop)")
     try:
         while not server.should_exit:

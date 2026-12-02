@@ -6,9 +6,10 @@ import { RevisionTimeline } from "../components/History";
 import { PartsPanel } from "../components/Parts";
 import { Icon } from "../components/Icon";
 import { JobCard } from "../components/JobCard";
+import { fileDownloadUrl, isProjectFile, ObjectToggle, ObjectTree, objectStlUrl } from "../components/ModelFiles";
 import { ModelViewer } from "../components/ModelViewer";
 import { ConfirmButton, DropZone, Empty, ErrorBox, Loading, Modal, TagInput, Thumb, useToast } from "../components/ui";
-import { basename, bytes, dateTime, relative } from "../format";
+import { bytes, dateTime, relative } from "../format";
 import { useApi, useDocumentTitle, useLocalStorage } from "../hooks";
 import { useLive } from "../live";
 
@@ -25,6 +26,7 @@ export default function ProjectDetailPage() {
   const navigate = useNavigate();
   const { data: project, error, reload, setData } = useApi<ProjectDetail>(`/projects/${id}`, [live.projectsVersion, live.jobsVersion]);
   const [selected, setSelected] = useState<number | null>(null);
+  const [objectIndex, setObjectIndex] = useState<number | null>(null); // an object inside the selected 3MF
   const [editing, setEditing] = useState(false);
   const [role, setRole] = useState<"original" | "edited">("original");
   const [uploading, setUploading] = useState(false);
@@ -46,12 +48,17 @@ export default function ProjectDetailPage() {
   useEffect(() => {
     if (!project || (selected && project.files.some((f) => f.id === selected))) return;
     const first = groups.edited[0]?.[0] ?? groups.original[0]?.[0];
+    setObjectIndex(null);
     setSelected(first?.previewable ? first.id : project.files.find((f) => f.previewable)?.id ?? null);
   }, [project, groups, selected]);
 
   if (error) return <ErrorBox message={error} onRetry={reload} />;
   if (!project) return <Loading />;
   const current = project.files.find((f) => f.id === selected) ?? null;
+  const select = (fileId: number, index: number | null = null) => {
+    setSelected(fileId);
+    setObjectIndex(index);
+  };
   const color = project.jobs.find((j) => j.filaments[0]?.color_hex)?.filaments[0]?.color_hex ?? undefined;
 
   const upload = async (files: File[]) => {
@@ -77,7 +84,7 @@ export default function ProjectDetailPage() {
       </div>
       {list.length === 0 && <div className="muted small" style={{ padding: "0 10px 8px" }}>{hint}</div>}
       {list.map((versions) => (
-        <FileGroup key={versions[0].name} versions={versions} selected={selected} onSelect={setSelected} />
+        <FileGroup key={versions[0].name} versions={versions} selected={selected} objectIndex={objectIndex} onSelect={select} />
       ))}
     </div>
   );
@@ -163,7 +170,9 @@ export default function ProjectDetailPage() {
       {project.files.length > 0 && (
       <div className="project-layout">
         <div className="stack">
-          {current?.previewable ? (
+          {current && objectIndex !== null ? (
+            <ModelViewer url={objectStlUrl(current.id, objectIndex)} format="stl" color={color} />
+          ) : current?.previewable ? (
             <ModelViewer url={`/api/model-files/${current.id}/preview`} format={current.ext === ".obj" ? "obj" : "stl"} color={color} />
           ) : (
             <div className="viewer">
@@ -262,13 +271,27 @@ export default function ProjectDetailPage() {
   );
 }
 
-function FileGroup({ versions, selected, onSelect }: { versions: ModelFile[]; selected: number | null; onSelect: (id: number) => void }) {
+function FileGroup({
+  versions,
+  selected,
+  objectIndex,
+  onSelect,
+}: {
+  versions: ModelFile[];
+  selected: number | null;
+  objectIndex: number | null;
+  onSelect: (id: number, objectIndex?: number | null) => void;
+}) {
   const latest = versions[0];
   const [open, setOpen] = useState(false);
   const isSelected = versions.some((v) => v.id === selected);
+  // a 3MF is stored once and shown like a folder: its objects are listed beneath it
+  const shown = versions.find((v) => v.id === selected) ?? latest;
+  const tree = isProjectFile(shown);
+  const [treeOpen, setTreeOpen] = useState(true);
   return (
     <>
-      <div className={`file-item ${isSelected ? "selected" : ""}`} onClick={() => onSelect(latest.id)}>
+      <div className={`file-item ${isSelected && objectIndex === null ? "selected" : ""}`} onClick={() => onSelect(latest.id)}>
         {latest.thumbnail_url ? <Thumb src={latest.thumbnail_url} alt="" /> : <span className="file-ext">{latest.ext.slice(1)}</span>}
         <div style={{ minWidth: 0 }}>
           <div className="strong ellipsis" title={latest.name}>
@@ -277,8 +300,8 @@ function FileGroup({ versions, selected, onSelect }: { versions: ModelFile[]; se
           <div className="muted small">
             {versions.length > 1 ? (
               <button
-                className="btn btn-sm btn-ghost"
-                style={{ height: 20, padding: 0 }}
+                className="link-btn"
+                aria-expanded={open}
                 onClick={(e) => {
                   e.stopPropagation();
                   setOpen(!open);
@@ -290,14 +313,15 @@ function FileGroup({ versions, selected, onSelect }: { versions: ModelFile[]; se
               <>v{latest.version}</>
             )}{" "}
             · {bytes(latest.size)} · {relative(latest.source_mtime ?? latest.created_at)}
+            {tree && (
+              <>
+                {" · "}
+                <ObjectToggle open={treeOpen} count={shown.info?.objects?.length ?? 0} onToggle={() => setTreeOpen(!treeOpen)} />
+              </>
+            )}
           </div>
         </div>
-        <a
-          className="icon-btn"
-          href={`${latest.url}?download=1&name=${encodeURIComponent(basename(latest.name))}`}
-          onClick={(e) => e.stopPropagation()}
-          aria-label="Download"
-        >
+        <a className="icon-btn" href={fileDownloadUrl(latest)} onClick={(e) => e.stopPropagation()} aria-label="Download">
           <Icon name="download" size={16} />
         </a>
       </div>
@@ -309,6 +333,14 @@ function FileGroup({ versions, selected, onSelect }: { versions: ModelFile[]; se
             </button>
           ))}
         </div>
+      )}
+      {tree && treeOpen && (
+        <ObjectTree
+          key={shown.id}
+          file={shown}
+          selected={isSelected ? objectIndex : null}
+          onSelect={(index) => onSelect(shown.id, index)}
+        />
       )}
     </>
   );
@@ -341,7 +373,7 @@ function FileInfo({ file }: { file: ModelFile }) {
             <option value="original">Original</option>
             <option value="edited">Edited</option>
           </select>
-          <a className="btn" href={`${file.url}?download=1&name=${encodeURIComponent(basename(file.name))}`}>
+          <a className="btn" href={fileDownloadUrl(file)}>
             <Icon name="download" size={16} /> Download
           </a>
           <ConfirmButton
@@ -370,7 +402,10 @@ function FileInfo({ file }: { file: ModelFile }) {
         </div>
         <div className="kv-item">
           <span className="kv-label">Source</span>
-          <span className="kv-value">{file.source === "inbox" ? `Inbox: ${file.source_path}` : "Uploaded"}</span>
+          <span className="kv-value">
+            {file.source === "inbox" ? `Inbox: ${file.source_path}` : file.source === "orca" ? "OrcaSlicer plugin" : "Uploaded"}
+          </span>
+          {file.source === "orca" && file.source_path && <span className="muted small mono ellipsis">{file.source_path}</span>}
         </div>
         {info.application && (
           <div className="kv-item">
@@ -391,7 +426,7 @@ function FileInfo({ file }: { file: ModelFile }) {
           </div>
         ) : null}
       </div>
-      {info.objects && info.objects.length > 0 && (
+      {!isProjectFile(file) && info.objects && info.objects.length > 0 && (
         <div className="row" style={{ marginTop: 14 }}>
           {info.objects.map((o) => (
             <span key={o} className="chip">

@@ -2,19 +2,20 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import String, func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..context import AppContext
-from ..models import Category, Job, ModelFile, Project
+from ..models import Category, Job, ModelFile, Project, StoredFile
 from ..services.lineage import project_history
 from ..services.parts import PartService
 from ..services.projects import ROLES
-from ..util import MODEL_EXTENSIONS
+from ..util import MODEL_EXTENSIONS, display_stem
 from .deps import get_ctx, get_session, not_found
 from .files import blob_response
 from .serialize import job_brief, model_file_json, project_brief
@@ -248,6 +249,72 @@ async def model_preview(model_file_id: int, ctx: AppContext = Depends(get_ctx)):
     response = blob_response(ctx, blob, inline=True, name=f"preview.{fmt}")
     response.headers["X-Preview-Format"] = fmt or "stl"
     return response
+
+
+def _object_list(ctx: AppContext, model_file_id: int) -> list[dict]:
+    """Objects inside a 3MF (cached in the file's info; meshes are never stored separately)."""
+    from ..parsers.mesh import list_objects
+
+    with ctx.db.session() as s:
+        mf = s.get(ModelFile, model_file_id)
+        if mf is None:
+            raise LookupError("model file not found")
+        if not mf.name.lower().endswith(".3mf"):
+            return []
+        cached = (mf.info or {}).get("object_list")
+        if cached is not None:
+            return cached
+        blob = s.get(StoredFile, mf.file_id)
+        path, is_temp = ctx.store.materialize(blob)
+        try:
+            entries = [{"index": o.index, "name": o.name, "instances": o.instances, "triangles": o.triangles,
+                        "size": list(o.size)} for o in list_objects(path)]
+        except Exception as exc:  # malformed / unsupported: show the file without a tree
+            entries = []
+            mf.preview_error = mf.preview_error or str(exc)[:500]
+        finally:
+            if is_temp:
+                path.unlink(missing_ok=True)
+        mf.info = {**(mf.info or {}), "object_list": entries}
+        s.commit()
+        return entries
+
+
+@router.get("/model-files/{model_file_id}/objects")
+async def model_file_objects(model_file_id: int, ctx: AppContext = Depends(get_ctx)):
+    try:
+        return await asyncio.to_thread(_object_list, ctx, model_file_id)
+    except LookupError as exc:
+        raise not_found(str(exc)) from exc
+
+
+@router.get("/model-files/{model_file_id}/objects/{index}/stl")
+async def model_file_object_stl(model_file_id: int, index: int, download: bool = False,
+                                ctx: AppContext = Depends(get_ctx)):
+    """One object of a 3MF as an STL, generated on request from the stored 3MF."""
+    from ..parsers.mesh import MeshError, object_to_stl
+
+    with ctx.db.session() as s:
+        mf = s.get(ModelFile, model_file_id)
+        if mf is None:
+            raise not_found("Model file not found")
+        blob = s.get(StoredFile, mf.file_id)
+        name = next((o["name"] for o in (mf.info or {}).get("object_list") or [] if o["index"] == index), None)
+    src, is_temp = await asyncio.to_thread(ctx.store.materialize, blob)
+    out = ctx.store.temp_path(".stl")
+    try:
+        await asyncio.to_thread(object_to_stl, src, index, out)
+        data = out.read_bytes()
+    except MeshError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        out.unlink(missing_ok=True)
+        if is_temp:
+            src.unlink(missing_ok=True)
+    filename = f"{display_stem(name) if name else f'object-{index}'}.stl"
+    disposition = "attachment" if download else "inline"
+    return Response(data, media_type="model/stl", headers={
+        "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(filename)}", "X-Preview-Format": "stl"})
 
 
 @router.get("/model-files/{model_file_id}/settings")

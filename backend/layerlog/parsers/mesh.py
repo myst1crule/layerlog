@@ -71,6 +71,7 @@ class _ModelReader:
         self.objects: dict[tuple[str, str], _Mesh | _Components] = {}
         self.loaded: set[str] = set()
         self.build: list[tuple[str, str, Matrix]] = []
+        self.object_names: dict[tuple[str, str], str] = {}
 
     def load(self, path: str, collect_build: bool = False) -> None:
         path = path.lstrip("/")
@@ -92,6 +93,8 @@ class _ModelReader:
                     if tag == "object":
                         current_id = elem.get("id")
                         verts, tris, comps = None, None, None
+                        if current_id and elem.get("name"):
+                            self.object_names[(path, current_id)] = elem.get("name", "")
                     elif tag == "mesh":
                         verts, tris = array("d"), array("l")
                     elif tag == "components":
@@ -262,3 +265,102 @@ def stl_stats(path: Path) -> MeshStats:
     if lo[0] is math.inf:
         lo = hi = [0.0, 0.0, 0.0]
     return MeshStats(triangles, tuple(lo), tuple(hi))  # type: ignore[arg-type]
+
+
+# -- single objects ------------------------------------------------------------------------------
+
+@dataclass
+class ObjectEntry:
+    """One object of a 3MF plate (all its copies share an index)."""
+
+    index: int
+    name: str
+    instances: int
+    triangles: int
+    size: tuple[float, float, float]
+
+
+def _settings_names(zf: zipfile.ZipFile) -> dict[str, str]:
+    """Object names from OrcaSlicer/Bambu ``model_settings.config``, keyed by 3MF object id."""
+    try:
+        root = ET.fromstring(zf.read("Metadata/model_settings.config"))
+    except (KeyError, ET.ParseError):
+        return {}
+    names: dict[str, str] = {}
+    for obj in root.iter("object"):
+        for meta in obj.findall("metadata"):
+            if meta.get("key") == "name" and meta.get("value") and obj.get("id"):
+                names.setdefault(obj.get("id", ""), meta.get("value", ""))
+    return names
+
+
+def _object_groups(reader: _ModelReader) -> list[tuple[str, str, list[Matrix]]]:
+    groups: dict[tuple[str, str], list[Matrix]] = {}
+    if reader.build:
+        for path, object_id, transform in reader.build:
+            groups.setdefault((path, object_id), []).append(transform)
+    else:
+        for (path, object_id), obj in reader.objects.items():
+            if isinstance(obj, _Mesh):
+                groups[(path, object_id)] = [IDENTITY]
+    return [(path, oid, transforms) for (path, oid), transforms in groups.items()]
+
+
+def _bounds(instances) -> tuple[int, list[float], list[float]]:
+    lo = [math.inf] * 3
+    hi = [-math.inf] * 3
+    triangles = 0
+    for mesh, m in instances:
+        triangles += len(mesh.triangles) // 3
+        v = mesh.vertices
+        for i in range(0, len(v), 3):
+            x, y, z = v[i], v[i + 1], v[i + 2]
+            point = (x * m[0] + y * m[3] + z * m[6] + m[9], x * m[1] + y * m[4] + z * m[7] + m[10],
+                     x * m[2] + y * m[5] + z * m[8] + m[11])
+            for axis in range(3):
+                if point[axis] < lo[axis]:
+                    lo[axis] = point[axis]
+                if point[axis] > hi[axis]:
+                    hi[axis] = point[axis]
+    return triangles, lo, hi
+
+
+def _open_objects(zf: zipfile.ZipFile) -> tuple[_ModelReader, list[tuple[str, str, list[Matrix]]], dict[str, str]]:
+    reader = _ModelReader(zf)
+    reader.load(root_model_path(zf), collect_build=True)
+    return reader, _object_groups(reader), _settings_names(zf)
+
+
+def list_objects(src: Path) -> list[ObjectEntry]:
+    """The objects on a 3MF's plate, with copies counted, triangle count and size as placed."""
+    out: list[ObjectEntry] = []
+    with zipfile.ZipFile(src) as zf:
+        reader, groups, names = _open_objects(zf)
+        for index, (path, object_id, transforms) in enumerate(groups):
+            parts = list(reader.resolve(path, object_id, transforms[0]))
+            triangles, lo, hi = _bounds(parts)
+            if not triangles:
+                continue
+            name = names.get(object_id) or reader.object_names.get((path, object_id)) or f"Object {index + 1}"
+            size = tuple(round(h - l, 2) for l, h in zip(lo, hi))
+            out.append(ObjectEntry(index, name, len(transforms), triangles, size))  # type: ignore[arg-type]
+    return out
+
+
+def object_to_stl(src: Path, index: int, dest: Path) -> MeshStats:
+    """Write one object (its first copy, as rotated/scaled in the project) as a binary STL,
+    centred on X/Y and resting on Z=0. Nothing is stored: the 3MF stays the only copy."""
+    with zipfile.ZipFile(src) as zf:
+        reader, groups, _names = _open_objects(zf)
+        if not 0 <= index < len(groups):
+            raise MeshError(f"no object #{index} in this file")
+        path, object_id, transforms = groups[index]
+        parts = list(reader.resolve(path, object_id, transforms[0]))
+        triangles, lo, hi = _bounds(parts)
+        if not triangles:
+            raise MeshError("this object has no geometry")
+        if triangles > MAX_TRIANGLES:
+            raise MeshError(f"object too large to export ({triangles:,} triangles)")
+        to_origin: Matrix = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
+                             -(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2])
+        return _write_stl(dest, [(mesh, _compose(m, to_origin)) for mesh, m in parts], triangles)

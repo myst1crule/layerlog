@@ -146,6 +146,32 @@ class JobPart(Base):
     source: Mapped[str] = mapped_column(String(10), default="auto")
 
 
+class SliceRecord(Base):
+    """A slice reported by the OrcaSlicer plugin: which project file produced which G-code."""
+
+    __tablename__ = "slices"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(String(40), default="orcaslicer")
+    sliced_at: Mapped[float] = mapped_column(default=now, index=True)
+    received_at: Mapped[float] = mapped_column(default=now)
+    gcode_sha256: Mapped[str | None] = mapped_column(String(64), index=True)
+    output_name: Mapped[str] = mapped_column(String(500), index=True)
+    host: Mapped[str | None] = mapped_column(String(500))
+    slicer_version: Mapped[str | None] = mapped_column(String(100))
+    project_name: Mapped[str | None] = mapped_column(String(300))
+    project_path: Mapped[str | None] = mapped_column(String(1000))
+    project_dirty: Mapped[bool] = mapped_column(default=False)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), index=True)
+    model_file_id: Mapped[int | None] = mapped_column(ForeignKey("model_files.id", ondelete="SET NULL"))
+    objects: Mapped[list[str] | None] = mapped_column(default=list)
+    status: Mapped[str] = mapped_column(String(20), default="waiting")  # waiting | linked | mismatch | no_project
+    note: Mapped[str | None] = mapped_column(String(500))
+
+    project: Mapped[Project | None] = relationship()
+    model_file: Mapped[ModelFile | None] = relationship()
+
+
 class Job(Base):
     __tablename__ = "jobs"
     __table_args__ = (
@@ -195,6 +221,9 @@ class Job(Base):
     category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id", ondelete="SET NULL"), index=True)
     # True once the user set this print's parts by hand (auto-detection then leaves it alone)
     parts_locked: Mapped[bool] = mapped_column(default=False)
+    # the OrcaSlicer slice this print came from (links it to the exact project file version)
+    slice_id: Mapped[int | None] = mapped_column(ForeignKey("slices.id", ondelete="SET NULL"), index=True)
+    slice_match: Mapped[str | None] = mapped_column(String(10))  # hash | name
     remote_metadata: Mapped[dict[str, Any] | None] = deferred(mapped_column(JSON))
     auxiliary_data: Mapped[list[Any] | None] = deferred(mapped_column(JSON))
 

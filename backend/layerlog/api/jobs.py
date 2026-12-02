@@ -9,7 +9,7 @@ from sqlalchemy import delete, exists, func, or_, select, true
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..context import AppContext
-from ..models import Attachment, Category, Job, JobFilament, JobPart, JobSettings, ModelFile, Project
+from ..models import Attachment, Category, Job, JobFilament, JobPart, JobSettings, ModelFile, Project, SliceRecord
 from ..parsers.settings import GROUP_ORDER, SUMMARY_FIELDS, summarize
 from ..services.jobs import FAILED_STATUSES
 from ..services.lineage import job_lineage
@@ -55,6 +55,10 @@ def _detail(s: Session, ctx: AppContext, job: Job) -> dict:
     effective = data["effective_category_id"]
     data["category"] = {"id": effective, "path": Tree(s).path(effective)} if effective else None
     data["category_source"] = "print" if job.category_id else ("model" if effective else None)
+    record = s.get(SliceRecord, job.slice_id) if job.slice_id else None
+    data["slice"] = {"id": record.id, "sliced_at": record.sliced_at, "match": job.slice_match,
+                     "project_dirty": record.project_dirty, "project_path": record.project_path,
+                     "slicer_version": record.slicer_version} if record else None
     return data
 
 

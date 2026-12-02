@@ -45,6 +45,7 @@ const PATHS: Record<string, string> = {
   repeat: "M17 2l4 4-4 4M3 12V10a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 12v2a4 4 0 0 1-4 4H3",
   info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5h.01",
   nozzle: "M8 3h8v5H8zM6 8h12l-3 6H9zM11 14h2v4l-1 3-1-3z",
+  plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
 };
 
 export function Icon({ name, size = 18, className, title }: { name: string; size?: number; className?: string; title?: string }) {

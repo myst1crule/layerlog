@@ -257,7 +257,7 @@ class ProjectService:
         """
         with self._link_lock, self.ctx.db.session() as s:
             job = s.get(Job, job_id)
-            if job is None or job.link_source == "manual":
+            if job is None or job.link_source in ("manual", "slicer"):
                 return False
             if job.project_id is not None and job.project_file_id is not None:
                 return False

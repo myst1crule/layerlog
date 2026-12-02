@@ -130,8 +130,9 @@ def test_schema_upgrade_from_v2(tmp_path):
     path = tmp_path / "v2.db"
     old = MetaData()
     for table in Base.metadata.sorted_tables:
-        if table.name not in ("categories", "parts", "job_parts"):
-            Table(table.name, old, *[c._copy() for c in table.columns if c.name not in ("category_id", "parts_locked")])
+        if table.name not in ("categories", "parts", "job_parts", "slices"):
+            Table(table.name, old, *[c._copy() for c in table.columns
+                                     if c.name not in ("category_id", "parts_locked", "slice_id", "slice_match")])
     engine = create_engine(f"sqlite:///{path}")
     old.create_all(engine)
     with engine.begin() as conn:
@@ -146,7 +147,9 @@ def test_schema_upgrade_from_v2(tmp_path):
         assert "category_id" in {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(projects)")}
         assert conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE name = 'categories'").first()
         assert conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE name = 'job_parts'").first()
-        assert "parts_locked" in {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(jobs)")}
+        job_columns = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(jobs)")}
+        assert {"parts_locked", "slice_id", "slice_match"} <= job_columns
+        assert conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE name = 'slices'").first()
     assert db.kv_get("schema_version") == SCHEMA_VERSION
     with db.session() as s:
         assert s.query(Project).one().category_id is None
