@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import time
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -104,6 +106,21 @@ class MoonrakerClient:
 
     async def server_info(self) -> dict[str, Any]:
         return await self.get("/server/info")
+
+    async def clock_offset(self) -> float | None:
+        """How far the printer's clock is from ours, in seconds (positive: ahead), read from
+        the HTTP Date header. Accurate to about a second; None if it can't be told."""
+        sent = time.time()
+        try:
+            resp = await self._client.get("/server/info")
+        except httpx.HTTPError:
+            return None
+        received = time.time()
+        try:
+            printer_time = parsedate_to_datetime(resp.headers.get("date", "")).timestamp()
+        except (TypeError, ValueError, IndexError):
+            return None
+        return printer_time - (sent + received) / 2
 
     async def printer_info(self) -> dict[str, Any]:
         return await self.get("/printer/info")

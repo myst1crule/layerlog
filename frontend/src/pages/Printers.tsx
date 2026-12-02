@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { api, type Printer, type SliceInfo, type SystemInfo } from "../api";
 import { Icon } from "../components/Icon";
 import { connectionLabel } from "../components/PrinterCard";
-import { ConfirmButton, Empty, ErrorBox, Loading, Modal, Toggle, useToast } from "../components/ui";
+import { ConfirmButton, Empty, ErrorBox, Loading, Modal, ProgressBar, Toggle, useToast } from "../components/ui";
 import { bytes, hours, relative } from "../format";
 import { useApi, useDocumentTitle } from "../hooks";
 import { useLive } from "../live";
@@ -120,6 +120,15 @@ export default function PrintersPage() {
                 {status.connection === "offline" && status.error && (
                   <div className="notice notice-warn" style={{ marginTop: 14 }}>
                     <Icon name="wifi-off" /> {status.error}
+                  </div>
+                )}
+                {status.import_progress && (
+                  <div className="notice" style={{ marginTop: 14, flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+                    <span>
+                      <Icon name="history" size={16} /> Importing history: {status.import_progress.done} of {status.import_progress.total}{" "}
+                      prints processed (G-code, thumbnails, filament). All prints are already listed; the newest are done first.
+                    </span>
+                    <ProgressBar value={status.import_progress.total ? status.import_progress.done / status.import_progress.total : 0} />
                   </div>
                 )}
                 {status.warnings?.map((w) => (

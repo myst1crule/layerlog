@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 import time
 from datetime import datetime
+from email.utils import formatdate
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +48,12 @@ class Sim:
         self.progress = 0.0
         self.current: dict[str, Any] | None = None
         self.video_bytes: bytes | None = None
+        # behaviour of other Moonraker builds and broken setups, for tests
+        self.clock_offset = 0.0  # seconds the printer's clock is ahead (negative: behind)
+        self.history_page_cap: int | None = None  # server returns at most this many per page
+        self.history_ignores_order = False  # always oldest first
+        self.download_delay = 0.0  # seconds per G-code download (a slow printer)
+        self.downloads: list[str] = []  # G-code files downloaded, in order
 
     # -- files ------------------------------------------------------------------------
     def add_file(self, path: str, data: bytes, modified: float | None = None) -> dict[str, Any]:
@@ -174,6 +181,12 @@ def create_app(sim: Sim) -> FastAPI:
     app = FastAPI()
     app.state.sim = sim
 
+    @app.middleware("http")
+    async def date_header(request, call_next):
+        response = await call_next(request)
+        response.headers["date"] = formatdate(time.time() + sim.clock_offset, usegmt=True)
+        return response
+
     def ok(result: Any) -> JSONResponse:
         return JSONResponse({"result": result})
 
@@ -237,7 +250,9 @@ def create_app(sim: Sim) -> FastAPI:
     @app.get("/server/history/list")
     def history_list(limit: int = 50, start: int = 0, since: float | None = None, order: str = "desc"):
         jobs = [j for j in sim.history if since is None or j["start_time"] > since]
-        jobs.sort(key=lambda j: j["start_time"], reverse=(order == "desc"))
+        jobs.sort(key=lambda j: j["start_time"], reverse=(order == "desc" and not sim.history_ignores_order))
+        if sim.history_page_cap:
+            limit = min(limit, sim.history_page_cap)
         return ok({"count": len(jobs), "jobs": jobs[start:start + limit]})
 
     @app.get("/server/history/job")
@@ -261,11 +276,15 @@ def create_app(sim: Sim) -> FastAPI:
         return ok(sim.file_list(root))
 
     @app.get("/server/files/{root}/{path:path}")
-    def get_file(root: str, path: str):
+    async def get_file(root: str, path: str):
         store = sim.files if root == "gcodes" else sim.timelapse if root == "timelapse" else {}
         entry = store.get(path)
         if entry is None:
             return err(404, f"File {path} not found")
+        if root == "gcodes" and not path.startswith(".thumbs/") and "/.thumbs/" not in path:
+            sim.downloads.append(path)
+            if sim.download_delay:
+                await asyncio.sleep(sim.download_delay)
         return Response(entry["data"], media_type="application/octet-stream")
 
     @app.post("/server/files/upload", status_code=201)

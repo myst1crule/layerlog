@@ -193,6 +193,7 @@ export interface PrinterStatus {
   thumbnail_file_id?: number | null;
   features?: { history: boolean; spoolman: boolean; timelapse: boolean };
   warnings?: string[];
+  import_progress?: { done: number; total: number } | null;
 }
 
 export interface Printer {

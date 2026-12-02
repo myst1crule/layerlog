@@ -56,8 +56,12 @@ def test_full_lifecycle(env):
     # -- history import ----------------------------------------------------------------------
     jobs = wait_for(lambda: (r := api.get("/api/jobs").json())["total"] == 2 and r["items"], message="import")
     by_name = {j["filename"]: j for j in jobs}
+    # prints are listed first and processed afterwards (G-code, filament use, timelapse):
+    # wait for each one's finished state
     benchy = wait_for(lambda: (j := api.get(f"/api/jobs/{by_name['benchy_PLA_1h2m.gcode']['id']}").json())
-                      ["timelapse_state"] == "found" and j, message="backfilled timelapse")
+                      ["timelapse_state"] == "found" and j["archive_state"] == "archived"
+                      and j["filaments"] and j["filaments"][0]["used_g"] is not None and j,
+                      message="backfilled print processed")
     assert benchy["result"] == "success"
     assert benchy["archive_state"] == "archived"
     assert benchy["gcode"]["size"] > 1000
@@ -74,7 +78,9 @@ def test_full_lifecycle(env):
     assert fil["used_g"] == pytest.approx(13.62, rel=0.01)
     assert fil["cost"] == pytest.approx(0.34, abs=0.01)
 
-    clip = api.get(f"/api/jobs/{by_name['parts/clip.gcode']['id']}").json()
+    clip = wait_for(lambda: (j := api.get(f"/api/jobs/{by_name['parts/clip.gcode']['id']}").json())
+                    ["archive_state"] == "missing" and j["filaments"] and j["filaments"][0]["used_mm"] is not None
+                    and j, message="cancelled print processed")
     assert clip["result"] == "cancelled"
     assert clip["archive_state"] == "missing"
     assert clip["thumbnail_url"]  # still recovered from Moonraker's .thumbs cache
