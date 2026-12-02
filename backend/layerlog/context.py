@@ -19,8 +19,10 @@ class AppContext:
         from .moonraker.manager import PrinterManager
         from .services.inbox import InboxWatcher
         from .services.jobs import JobService
+        from .services.organize import Organizer
         from .services.parts import PartService
         from .services.projects import ProjectService
+        from .services.settings import SettingsService
         from .services.slices import SliceService
 
         self.settings = settings
@@ -28,12 +30,14 @@ class AppContext:
         self.db = Database(settings.db_path)
         self.store = BlobStore(settings.blob_dir, settings.tmp_dir)
         self.bus = EventBus()
+        self.settings_store = SettingsService(self)
         self.printers = PrinterManager(self)
         self.jobs = JobService(self)
         self.projects = ProjectService(self)
         self.parts = PartService(self)
         self.slices = SliceService(self)
         self.inbox = InboxWatcher(self)
+        self.organizer = Organizer(self)
         self._tasks: set[asyncio.Task] = set()
 
     def spawn(self, coro: Coroutine, name: str | None = None) -> asyncio.Task:
@@ -58,6 +62,7 @@ class AppContext:
         await self.printers.start()
         if self.settings.inbox_dir:
             self.spawn(self.inbox.run(), "inbox")
+        self.spawn(self.organizer.run(), "organize")
 
     async def stop(self) -> None:
         await self.printers.stop()

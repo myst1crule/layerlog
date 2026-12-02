@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { api, type Category, type CategoryList, type Folder, type JobBrief, type LibraryListing, type ProjectBrief, type TagInfo } from "../api";
+import { api, type Category, type CategoryList, type Folder, type JobBrief, type LibraryListing, type OrganizeStatus, type ProjectBrief, type TagInfo } from "../api";
 import { CategorySelect, categoryPath, descendants } from "../components/CategorySelect";
 import { Icon } from "../components/Icon";
 import { ModelFilesPanel } from "../components/ModelFiles";
+import { SuggestionsPanel } from "../components/Suggestions";
 import { jobDuration } from "../components/JobCard";
 import { PartsMeter } from "../components/Parts";
 import { ConfirmButton, Empty, ErrorBox, FilamentDots, Loading, Modal, ResultBadge, Stars, TagInput, Thumb, useToast } from "../components/ui";
@@ -404,6 +405,8 @@ export default function LibraryPage() {
 
         {listing.error && <ErrorBox message={listing.error} onRetry={listing.reload} />}
         {loc?.type === "model" && <ModelFilesPanel projectId={loc.model!.id} deps={[live.projectsVersion]} />}
+        {loc?.type === "uncategorized" && <SuggestionsPanel categories={categories.data?.categories ?? []} />}
+        {loc?.type === "root" && <SuggestionBanner onOpen={() => go({ c: "uncategorized" })} />}
         {!data ? (
           <Loading />
         ) : items.length === 0 ? (
@@ -1254,5 +1257,20 @@ function TagModal({ tag, onClose, onDone }: { tag: TagInfo; onClose: () => void;
         <input className="input" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
       </label>
     </Modal>
+  );
+}
+
+function SuggestionBanner({ onOpen }: { onOpen: () => void }) {
+  const live = useLive();
+  const status = useApi<OrganizeStatus>("/organize/status", [live.libraryVersion]);
+  if (!status.data?.pending) return null;
+  return (
+    <button className="suggest-banner" onClick={onOpen}>
+      <Icon name="folder" size={16} />
+      <span>
+        <strong>{status.data.pending}</strong> folder suggestion{status.data.pending === 1 ? "" : "s"} waiting for you in Uncategorized
+      </span>
+      <Icon name="chevron-right" size={16} />
+    </button>
   );
 }

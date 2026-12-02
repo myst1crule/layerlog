@@ -13,6 +13,7 @@ services:
       # LAYERLOG_USERNAME: admin       # set both to require a login
       # LAYERLOG_PASSWORD: change-me
       # LAYERLOG_TIMELAPSE_WAIT_MINUTES: "30"
+      # ANTHROPIC_API_KEY: sk-ant-...  # optional: lets Claude suggest folders (or set it in Settings)
     volumes:
       - ./data:/data                   # database + archived files: back this up
       - ./inbox:/inbox:ro              # point at your OrcaSlicer projects folder

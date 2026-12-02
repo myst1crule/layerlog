@@ -4,6 +4,7 @@ import { api, type CategoryList, type ModelFile, type ProjectBrief, type Project
 import { CategorySelect } from "../components/CategorySelect";
 import { RevisionTimeline } from "../components/History";
 import { PartsPanel } from "../components/Parts";
+import { SuggestionBar } from "../components/Suggestions";
 import { Icon } from "../components/Icon";
 import { JobCard } from "../components/JobCard";
 import { fileDownloadUrl, isProjectFile, ObjectToggle, ObjectTree, objectStlUrl } from "../components/ModelFiles";
@@ -167,6 +168,9 @@ export default function ProjectDetailPage() {
         </div>
       </div>
 
+      {project.category_id === null && (
+        <SuggestionBar projectId={project.id} categories={categories.data?.categories ?? []} onFiled={reload} />
+      )}
       {project.files.length > 0 && (
       <div className="project-layout">
         <div className="stack">

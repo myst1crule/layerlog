@@ -342,6 +342,27 @@ class DeletedJob(Base):
     deleted_at: Mapped[float] = mapped_column(default=now)
 
 
+class Suggestion(Base):
+    """Where auto-organize thinks a model belongs (one row per model)."""
+
+    __tablename__ = "suggestions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), unique=True)
+    source: Mapped[str] = mapped_column(String(10))  # rule | learned | claude | none
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id", ondelete="SET NULL"))
+    new_folder: Mapped[dict[str, Any] | None]  # {"name", "parent_id"}: a folder Claude proposes
+    tags: Mapped[list[str]] = mapped_column(default=list)
+    confidence: Mapped[float] = mapped_column(default=0.0)
+    reason: Mapped[str | None] = mapped_column(Text)
+    similar: Mapped[list[Any] | None] = mapped_column(default=list)  # [{"project_id", "name", "same"}]
+    # pending: waiting for you | applied: filed automatically | accepted | dismissed | none: no idea
+    status: Mapped[str] = mapped_column(String(10), default="pending", index=True)
+    applied_category_id: Mapped[int | None]  # where auto-filing put it (to tell if you moved it since)
+    created_at: Mapped[float] = mapped_column(default=now)
+    decided_at: Mapped[float | None]
+
+
 class KeyValue(Base):
     __tablename__ = "kv"
 
