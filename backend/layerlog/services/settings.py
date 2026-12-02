@@ -19,7 +19,7 @@ CLAUDE_MODELS: dict[str, tuple[str, float, float, float, float]] = {
     "claude-sonnet-5-5": ("Claude Sonnet 5.5", 2.00, 10.00, 0.10, 2.50),
     "claude-haiku-5-5": ("Claude Haiku 5.5", 0.10, 0.50, 0.01, 0.125),
 }
-DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_MODEL = "claude-sonnet-5-5"  # about half the cost of Opus 5.5 and nearly as good at this
 
 DEFAULTS: dict[str, dict[str, Any]] = {
     "organize": {

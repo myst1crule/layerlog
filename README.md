@@ -223,6 +223,10 @@ or an inbox folder.
 The folder and tags of a print or model can also be changed from its own page, and **Print
 history** can be filtered by folder (sub-folders included) or tag.
 
+**Hide failed** and **Hide cancelled** in the Library and Print history toolbars leave those
+prints out of the list, like a file browser's view options. Your choice is remembered in the
+browser and applies to both pages. Nothing is deleted.
+
 ## Auto-organize
 
 New models land in **Uncategorized**. Auto-organize suggests a folder (and tags) for each
@@ -246,15 +250,29 @@ model's page. Switch to **File it automatically** to have confident suggestions 
 up by default) filed straight away. **Suggest folders** works through everything in
 Uncategorized at once.
 
+**Adding a subfolder re-checks its parent.** Create *Printer parts › Voron* and the models
+directly in *Printer parts* are looked at again. Ones that fit the new subfolder better get
+a **suggested move**, shown in that folder and on the model's page. Models you've filed are
+never moved without you, even in *File it automatically* mode.
+
+**Duplicates, for free.** Layerlog spots models you have twice, without any AI service. It
+uses the mesh (same triangle count and size), the thumbnail (a picture fingerprint that
+ignores filament color), and the names. **Library › possible duplicates** lists the pairs:
+keep one (the other is merged into it, prints and files included) or mark them as *not
+duplicates*. A new model that's a copy of one you've already filed is suggested for the same
+folder.
+
 **Claude and costs.** Set the key in Settings (stored on your server, never shown again) or
-as `ANTHROPIC_API_KEY` in the compose file. The default model is Claude Opus 5.5; Sonnet 5.5
-and Haiku 5.5 are cheaper. Models are sent in batches of up to 12. The library part of each
-request (folders, example models and pictures) is cached between batches, so later batches
-cost less. Settings shows the estimated spend this month, and a **monthly limit** (default
-$5) stops requests when it's reached. **Test key** checks the key without spending tokens.
-Models that existed before you switched Claude on are only sent when you press **Suggest
-folders**. What's sent: model, file, object and G-code names, tags, folder names and
-thumbnails. Nothing else from your library leaves the server.
+as `ANTHROPIC_API_KEY` in the compose file. The default model is **Claude Sonnet 5.5**, about
+half the price of Opus 5.5 and nearly as good at this. Opus 5.5 (most careful) and Haiku 5.5
+(cheapest) can be chosen in Settings. Models are sent in batches of up to 12. The library part
+of each request (folders, example models and pictures) is cached between batches, so later
+batches cost less. Settings shows the estimated spend this month, and a **monthly limit**
+(default $5) stops requests when it's reached. **Test key** checks the key without spending
+tokens. Once Claude is on, models already in Uncategorized are worked through in the
+background too, a batch every few seconds, until they're done or the limit is reached; each
+model is sent only once. What's sent: model, file, object and G-code names, tags, folder
+names and thumbnails. Nothing else from your library leaves the server.
 
 ## Multi-part models
 

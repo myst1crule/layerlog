@@ -4,6 +4,7 @@ import { Icon } from "./components/Icon";
 import { useLive } from "./live";
 import ComparePage from "./pages/Compare";
 import Dashboard from "./pages/Dashboard";
+import DuplicatesPage from "./pages/Duplicates";
 import JobDetailPage from "./pages/JobDetail";
 import JobsPage from "./pages/Jobs";
 import LibraryPage from "./pages/Library";
@@ -106,6 +107,7 @@ export default function App() {
           <Route path="/stats" element={<StatsPage />} />
           <Route path="/printers" element={<PrintersPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/duplicates" element={<DuplicatesPage />} />
           <Route path="*" element={<div className="page"><h1>Not found</h1></div>} />
         </Routes>
       </main>

@@ -359,8 +359,28 @@ class Suggestion(Base):
     # pending: waiting for you | applied: filed automatically | accepted | dismissed | none: no idea
     status: Mapped[str] = mapped_column(String(10), default="pending", index=True)
     applied_category_id: Mapped[int | None]  # where auto-filing put it (to tell if you moved it since)
+    claude_at: Mapped[float | None]  # when Claude last looked at it (never sent twice automatically)
     created_at: Mapped[float] = mapped_column(default=now)
     decided_at: Mapped[float | None]
+
+
+class ImageHash(Base):
+    """Perceptual hash of a stored image (blobs never change, so it's computed once)."""
+
+    __tablename__ = "image_hashes"
+
+    file_id: Mapped[int] = mapped_column(ForeignKey("files.id", ondelete="CASCADE"), primary_key=True)
+    dhash: Mapped[int | None]  # 64-bit difference hash, stored signed; None = too plain to compare
+
+
+class NotDuplicate(Base):
+    """Two models you said are different, so they're never offered as duplicates again."""
+
+    __tablename__ = "not_duplicates"
+
+    a: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    b: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    created_at: Mapped[float] = mapped_column(default=now)
 
 
 class KeyValue(Base):

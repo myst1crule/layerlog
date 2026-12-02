@@ -151,6 +151,7 @@ async def merge_project(project_id: int, body: MergeIn, ctx: AppContext = Depend
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     await asyncio.to_thread(ctx.projects.relink_recent)
+    ctx.duplicates.invalidate()
     ctx.bus.publish("projects_changed", {"project_id": body.into})
     return {"ok": True, "project_id": body.into}
 

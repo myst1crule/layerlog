@@ -39,6 +39,8 @@ log = logging.getLogger(__name__)
 
 SETTLE_SECONDS = 15  # let a new model collect its first print's details before judging it
 POLL_SECONDS = 20
+RESORT_MIN_CONFIDENCE = 0.6  # a filed model only gets a "move it" suggestion at this confidence or more
+TWIN_CONFIDENCE = 0.9  # an exact copy of a filed model goes in the same folder
 WAKE_EVENTS = {"projects_changed", "job_updated", "jobs_synced"}
 
 STOPWORDS = {
@@ -164,36 +166,48 @@ class Learner:
     """Naive Bayes over which words appear in a model, per folder."""
 
     def __init__(self, examples: list[tuple[int, list[str]]], min_examples: int) -> None:
-        docs: dict[int, int] = defaultdict(int)
-        freq: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        self.min_examples = min_examples
+        self.docs: dict[int, int] = defaultdict(int)
+        self.freq: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
         for category_id, tokens in examples:
-            docs[category_id] += 1
+            self.docs[category_id] += 1
             for token in set(tokens):
-                freq[category_id][token] += 1
-        self.docs = {c: n for c, n in docs.items() if n >= min_examples}
-        self.freq = {c: freq[c] for c in self.docs}
-        self.total = sum(self.docs.values())
-        self.vocab = {t for c in self.freq for t in self.freq[c]}
+                self.freq[category_id][token] += 1
 
-    def predict(self, tokens: list[str]) -> tuple[int, float, list[str]] | None:
-        words = set(tokens) & self.vocab
-        if not words or not self.docs:
+    def predict(self, tokens: list[str], exclude: tuple[int, list[str]] | None = None
+                ) -> tuple[int, float, list[str]] | None:
+        """Best folder for these words. ``exclude`` takes one training example back out (a
+        filed model being re-checked mustn't vote for the folder it's already in)."""
+        out_cat, out_tokens = exclude if exclude else (None, [])
+        out_tokens = set(out_tokens)
+
+        def n_docs(c: int) -> int:
+            return self.docs[c] - (1 if c == out_cat else 0)
+
+        def df(c: int, t: str) -> int:
+            return self.freq[c].get(t, 0) - (1 if c == out_cat and t in out_tokens else 0)
+
+        cats = [c for c in self.docs if n_docs(c) >= self.min_examples]
+        words = {t for t in set(tokens) if any(df(c, t) > 0 for c in cats)}
+        if not words or not cats:
             return None
+        total = sum(n_docs(c) for c in cats)
         scores = {}
-        for c, n in self.docs.items():
-            score = math.log(n / self.total)
+        for c in cats:
+            n = n_docs(c)
+            score = math.log(n / total)
             for t in words:
-                score += math.log((self.freq[c].get(t, 0) + 1) / (n + 2))
+                score += math.log((df(c, t) + 1) / (n + 2))
             scores[c] = score
         top = max(scores.values())
         norm = sum(math.exp(v - top) for v in scores.values())
         best = max(scores, key=scores.get)
         posterior = 1.0 / norm
-        known = [t for t in words if self.freq[best].get(t)]
+        known = [t for t in words if df(best, t) > 0]
         if not known:
             return None
         confidence = posterior * min(1.0, len(known) / 2)  # one shared word is weak evidence
-        known.sort(key=lambda t: -self.freq[best][t] / self.docs[best])
+        known.sort(key=lambda t: -df(best, t) / n_docs(best))
         return best, round(confidence, 3), [t.removeprefix("tag:") for t in known[:3]]
 
 
@@ -206,6 +220,9 @@ class Organizer:
         self._lock = threading.Lock()
         self._wake: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._resort: set[int] = set()  # folders whose models should be re-checked
+        self._resort_lock = threading.Lock()
+        self._backlog_paused_until = 0.0
         self.state: dict[str, Any] = {"running": False, "message": None, "last_error": None, "last_run": None}
 
     # -- background -------------------------------------------------------------------------------
@@ -233,10 +250,11 @@ class Organizer:
                     except asyncio.TimeoutError:
                         pass
                     self._wake.clear()
-                    try:
-                        await asyncio.to_thread(self.process_new)
-                    except Exception:
-                        log.exception("auto-organize failed")
+                    for step in (self.process_new, self.process_resort, self.process_backlog):
+                        try:
+                            await asyncio.to_thread(step)
+                        except Exception:
+                            log.exception("auto-organize failed")
             finally:
                 watcher.cancel()
 
@@ -251,11 +269,53 @@ class Organizer:
             return 0
         return self.suggest(ids, claude="auto")
 
+    def request_resort(self, folder_id: int) -> None:
+        """A subfolder was added to this folder: re-check the models in it (in the background)."""
+        with self._resort_lock:
+            self._resort.add(folder_id)
+        self.wake()
+
+    def process_resort(self) -> int:
+        with self._resort_lock:
+            folders, self._resort = self._resort, set()
+        done = 0
+        for folder_id in folders:
+            with self.ctx.db.session() as s:
+                ids = list(s.execute(select(Project.id).where(Project.category_id == folder_id)).scalars())
+            if ids:
+                done += self.suggest(ids, claude="auto")
+        return done
+
+    def process_backlog(self) -> int:
+        """With Claude on, work through Uncategorized models it hasn't seen yet, a batch per pass
+        (passes are POLL_SECONDS apart), within the monthly limit."""
+        if now() < self._backlog_paused_until or not self.claude.ready()[0]:
+            return 0
+        from .claude import BATCH_SIZE
+
+        org = self.ctx.settings_store.get("organize")
+        always = self.ctx.settings_store.get("claude")["when"] == "always"
+        threshold = float(org["auto_threshold"])
+        with self.ctx.db.session() as s:
+            rows = s.execute(
+                select(Suggestion.project_id, Suggestion.source, Suggestion.confidence)
+                .join(Project, Project.id == Suggestion.project_id)
+                .where(Project.category_id.is_(None), Suggestion.claude_at.is_(None),
+                       Suggestion.status.in_(("none", "pending")), Suggestion.source != "rule")
+                .order_by(Project.created_at.desc())).all()
+        ids = [pid for pid, source, conf in rows if always or source == "none" or conf < threshold][:BATCH_SIZE]
+        if not ids:
+            return 0
+        self.suggest(ids, claude="yes")
+        if self.state.get("last_error"):
+            self._backlog_paused_until = now() + 600  # don't hammer a failing API; try again later
+        return len(ids)
+
     # -- suggesting -------------------------------------------------------------------------------
 
     def suggest(self, project_ids: list[int], claude: str = "auto") -> int:
-        """Work out suggestions for these models. claude: "auto" (only models added since Claude
-        was switched on), "yes" (whenever rules and learning aren't sure) or "no"."""
+        """Work out suggestions for these models. claude: "auto"/"yes" (when rules and learning
+        aren't sure, if Claude is on) or "no". Filed models only ever get a suggested move."""
         org = self.ctx.settings_store.get("organize")
         cl = self.ctx.settings_store.get("claude")
         with self._lock:
@@ -281,46 +341,108 @@ class Organizer:
                         if p.category_id in categories and auto_filed.get(p.project_id) != p.category_id]
             learner = Learner(examples, int(org["learning_min_examples"]))
         threshold = float(org["auto_threshold"])
+        twins = self._twins()
         results: dict[int, Proposal | None] = {}
         ask_claude: list[ModelProfile] = []
         claude_ok, _why = self.claude.ready()
         for p in targets:
+            filed = p.category_id in categories
             proposal = match_rules(p, org["rules"], categories) if org["rules_enabled"] else None
             if proposal is None and learner is not None:
-                guess = learner.predict(p.tokens())
+                guess = learner.predict(p.tokens(), exclude=(p.category_id, p.tokens()) if filed else None)
                 if guess:
                     cat, conf, words = guess
                     proposal = Proposal("learned", conf, "Like other models you filed there: " + ", ".join(words) + ".",
                                         category_id=cat)
+            filed_twin = next((profiles[t] for t in twins.get(p.project_id, [])
+                               if t in profiles and profiles[t].category_id in categories), None)
+            if not filed and filed_twin and (proposal is None or (proposal.source != "rule" and proposal.confidence < TWIN_CONFIDENCE)):
+                # you already have this exact model filed somewhere: put the copy next to it
+                proposal = Proposal("learned", TWIN_CONFIDENCE, f"The same model as “{filed_twin.name}”, which is in that folder.",
+                                    category_id=filed_twin.category_id, tags=proposal.tags if proposal else [])
             results[p.project_id] = proposal
             unsure = proposal is None or (proposal.source != "rule" and proposal.confidence < threshold)
-            wanted = claude == "yes" or (claude == "auto" and (cl.get("enabled_at") or now()) <= p.created_at)
-            if claude_ok and claude != "no" and wanted and (unsure or (cl["when"] == "always" and proposal.source != "rule")):
+            # a filed model is being re-checked because a subfolder was added: only Claude (or a
+            # rule) can know about a folder that's still empty, so ask it unless a rule decided
+            wanted = unsure or (cl["when"] == "always" and proposal.source != "rule") or \
+                (filed and (proposal is None or proposal.source != "rule"))
+            if claude_ok and claude != "no" and wanted:
                 ask_claude.append(p)
+        asked: set[int] = set()
         if ask_claude:
             self.state["message"] = f"Asking Claude about {len(ask_claude)} model(s)…"
             self._publish()
             try:
-                for pid, proposal in self.claude.categorize(ask_claude, profiles, cl).items():
-                    current = results.get(pid)
-                    if proposal is None:
-                        continue
-                    if current is not None and current.confidence > proposal.confidence:
-                        # learning was surer about the folder: keep it, but take Claude's extras
-                        current.tags = current.tags or proposal.tags
-                        current.similar = proposal.similar
-                    else:
-                        results[pid] = proposal
+                answers = self.claude.categorize(ask_claude, profiles, cl)
             except Exception as exc:  # ClaudeError and anything unexpected: keep the other suggestions
                 log.warning("Claude suggestions failed: %s", exc)
                 self.state["last_error"] = str(exc)
-        return self._store(results, org)
+                answers = getattr(exc, "partial", {})
+            asked = set(answers)
+            for pid, proposal in answers.items():
+                current = results.get(pid)
+                if proposal is None:
+                    continue
+                if current is not None and current.confidence > proposal.confidence:
+                    # learning was surer about the folder: keep it, but take Claude's extras
+                    current.tags = current.tags or proposal.tags
+                    current.similar = proposal.similar
+                else:
+                    results[pid] = proposal
+        for pid, proposal in results.items():  # offer merging with exact copies found locally
+            if proposal is None:
+                continue
+            listed = {s["project_id"] for s in proposal.similar}
+            extra = [{"project_id": t, "name": profiles[t].name, "same": True}
+                     for t in twins.get(pid, []) if t in profiles and t not in listed]
+            proposal.similar = (extra + proposal.similar)[:5]
+        return self._store(results, org, asked)
 
-    def _store(self, results: dict[int, Proposal | None], org: dict) -> int:
+    def _twins(self) -> dict[int, list[int]]:
+        """Exact copies of each model found by the duplicate finder (no AI involved)."""
+        try:
+            pairs = self.ctx.duplicates.find()
+        except Exception:
+            log.exception("duplicate check failed")
+            return {}
+        out: dict[int, list[int]] = defaultdict(list)
+        for pair in pairs:
+            if pair.kind == "same":
+                out[pair.a].append(pair.b)
+                out[pair.b].append(pair.a)
+        return out
+
+    def _store(self, results: dict[int, Proposal | None], org: dict, asked: set[int] = frozenset()) -> int:
         applied = 0
         with self.ctx.db.session() as s:
             for pid, proposal in results.items():
+                project = s.get(Project, pid)
+                if project is None:
+                    continue
                 row = s.execute(select(Suggestion).where(Suggestion.project_id == pid)).scalar_one_or_none()
+                if pid in asked:
+                    if row is None:
+                        row = Suggestion(project_id=pid, source="none", status="none")
+                        s.add(row)
+                    row.claude_at = now()
+                if project.category_id is not None:
+                    # already filed: only a confident suggestion to move elsewhere is worth showing,
+                    # and it always waits for you (folders you chose are never changed automatically)
+                    target = proposal.category_id if proposal else None
+                    moving = proposal is not None and (proposal.new_folder or (
+                        target is not None and target != project.category_id))
+                    if not moving or proposal.confidence < RESORT_MIN_CONFIDENCE:
+                        if row is not None and row.status == "pending":
+                            row.status = "none"
+                        continue
+                    if row is None:
+                        row = Suggestion(project_id=pid, source="none")
+                        s.add(row)
+                    row.source, row.confidence, row.reason = proposal.source, proposal.confidence, proposal.reason
+                    row.category_id, row.new_folder = proposal.category_id, proposal.new_folder
+                    row.tags, row.similar = proposal.tags, proposal.similar
+                    row.status, row.created_at, row.decided_at, row.applied_category_id = "pending", now(), None, None
+                    continue
                 if row is None:
                     row = Suggestion(project_id=pid, source="none")
                     s.add(row)

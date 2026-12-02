@@ -212,6 +212,7 @@ export interface AppSettings {
 export interface Suggestion {
   id: number;
   project: { id: number; name: string; category_id: number | null; thumbnail_url: string | null };
+  current: { id: number; path: CategoryRef[] } | null; // a filed model: the suggestion is to move it
   source: "rule" | "learned" | "claude" | "none";
   category: { id: number; path: CategoryRef[] } | null;
   new_folder: { name: string; parent_id: number | null } | null;
@@ -224,12 +225,31 @@ export interface Suggestion {
   decided_at: number | null;
 }
 
+export interface DuplicateSide {
+  id: number;
+  name: string;
+  thumbnail_url: string | null;
+  folder: CategoryRef[];
+  prints: number;
+  files: number;
+}
+
+export interface DuplicatePair {
+  a: DuplicateSide;
+  b: DuplicateSide;
+  kind: "same" | "likely";
+  reason: string;
+}
+
 export interface OrganizeStatus {
   running: boolean;
   message: string | null;
   last_error: string | null;
   last_run: number | null;
   pending: number;
+  pending_new: number;
+  duplicates: number;
+  moves: { folder: { id: number; path: CategoryRef[] }; count: number }[];
   claude_ready: boolean;
   claude_unavailable: string | null;
 }

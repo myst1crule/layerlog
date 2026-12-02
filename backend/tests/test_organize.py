@@ -130,8 +130,11 @@ class FakeAnthropic:
             self.requests.append({"body": body, "headers": dict(request.headers), "query": dict(request.query_params)})
             last = body["messages"][0]["content"][-1]["text"]
             ids = [int(i) for i in re.search(r"model ids: ([\d, ]+)\.", last).group(1).split(",")]
+            text = "\n".join(b.get("text", "") for b in body["messages"][0]["content"] if b["type"] == "text")
+            # an answer can be a dict or a function of the request text (to look up folder ids)
+            answers = {i: (a(text) if callable(a) else a) for i, a in self.answers.items()}
             items = [{"model_id": i, "folder_id": None, "new_folder": None, "tags": [], "confidence": 0.5,
-                      "reason": "", "same_as": [], "similar_to": [], **self.answers.get(i, {})} for i in ids]
+                      "reason": "", "same_as": [], "similar_to": [], **answers.get(i, {})} for i in ids]
             return {"id": f"msg_{len(self.requests)}", "type": "message", "role": "assistant", "model": body["model"],
                     "content": [{"type": "text", "text": json.dumps({"items": items})}],
                     "stop_reason": self.stop_reason, "stop_sequence": None,
@@ -180,7 +183,7 @@ def test_claude_reviews_pictures_and_names(claude):
     body, headers = req["body"], req["headers"]
     assert "sk-ant-test" in (headers.get("x-api-key", "") + headers.get("authorization", ""))
     assert "server-side-fallback-2026-07-01" in headers["anthropic-beta"]
-    assert body["model"] == "claude-opus-5-5" and body["fallbacks"] == "default"
+    assert body["model"] == "claude-sonnet-5-5" and body["fallbacks"] == "default"
     assert body["output_config"]["format"]["type"] == "json_schema" and body["output_config"]["effort"] == "medium"
     content = body["messages"][0]["content"]
     cached = [i for i, b in enumerate(content) if b.get("cache_control")]
@@ -203,7 +206,7 @@ def test_claude_reviews_pictures_and_names(claude):
 
     usage = api.get("/api/settings").json()["claude"]["usage"]
     assert usage["requests"] == 1 and usage["models"] == 3
-    assert usage["cost_usd"] == pytest.approx((1000 * 4 + 200 * 20 + 3000 * 5) / 1e6)
+    assert usage["cost_usd"] == pytest.approx((1000 * 2 + 200 * 10 + 3000 * 2.5) / 1e6)  # Sonnet 5.5 prices
 
     # the monthly limit stops further requests
     api.patch("/api/settings/claude", json={"monthly_limit_usd": 0.01})
@@ -233,17 +236,87 @@ def test_new_models_are_handled_in_the_background(claude, monkeypatch):
     api, fake = claude
     calibration, _printer = library(api)
     api.patch("/api/settings/organize", json={"mode": "auto", "rules": [{"keywords": ["benchy"], "category_id": calibration}]})
-    old = model(api, "Old widget")  # added before Claude was switched on: never sent automatically
+    old = model(api, "Old widget")  # already there before Claude was switched on
     wait_for(lambda: api.get("/api/organize/suggestions", params={"project_id": old}).json(), message="old model seen")
-    api.patch("/api/settings/claude", json={"enabled": True, "use_images": False})
-    time.sleep(0.05)
     sure = model(api, "Benchy speed")
     new = model(api, "Desk cable tray")
-    fake.answers = {new: {"new_folder": {"name": "Desk", "parent_id": None}, "confidence": 0.9, "reason": "Desk."}}
+    fake.answers = {new: {"new_folder": {"name": "Desk", "parent_id": None}, "confidence": 0.9, "reason": "Desk."},
+                    old: {"new_folder": {"name": "Desk", "parent_id": None}, "confidence": 0.7, "reason": "Maybe."}}
     wait_for(lambda: api.get(f"/api/projects/{sure}").json()["category_id"] == calibration, message="rule auto-filed")
+    api.patch("/api/settings/claude", json={"enabled": True, "use_images": False})
     wait_for(lambda: api.get(f"/api/projects/{new}").json()["category_id"], message="claude auto-filed")
+    # the existing backlog is worked through too; below the threshold it waits for you
+    old_sg = wait_for(lambda: (r := api.get("/api/organize/suggestions", params={"project_id": old}).json())
+                      and r[0]["source"] == "claude" and r[0], message="backlog sent")
+    assert old_sg["status"] == "pending" and api.get(f"/api/projects/{old}").json()["category_id"] is None
+    sent = [int(i) for r in fake.requests for i in re.findall(r"Model (\d+):", json.dumps(r["body"]))]
+    assert sorted(sent) == sorted([old, new])  # each sent once; the rule match never
+    assert all(r["body"]["model"] == "claude-sonnet-5-5" for r in fake.requests)  # the default model
+
+
+def test_backlog_goes_in_batches_within_the_monthly_limit(claude, monkeypatch):
+    import layerlog.services.organize as organize
+
+    monkeypatch.setattr(organize, "SETTLE_SECONDS", 0)
+    monkeypatch.setattr(organize, "POLL_SECONDS", 0.3)
+    api, fake = claude
+    ids = [model(api, f"Widget {n}") for n in range(15)]
+    wait_for(lambda: all(api.get("/api/organize/suggestions", params={"project_id": i}).json() for i in ids),
+             message="looked at without Claude")
+    # one request (12 models) costs ~$0.0115 on Sonnet 5.5 with the fake's token counts
+    api.patch("/api/settings/claude", json={"enabled": True, "use_images": False, "monthly_limit_usd": 0.01})
+    wait_for(lambda: fake.requests, message="first batch")
+    time.sleep(1.5)  # several more passes: the limit stops the rest
+    assert len(fake.requests) == 1
+    assert len(re.findall(r"Model (\d+):", json.dumps(fake.requests[0]["body"]))) == 12
+    status = api.get("/api/organize/status").json()
+    assert not status["claude_ready"] and "limit" in status["claude_unavailable"]
+    api.patch("/api/settings/claude", json={"monthly_limit_usd": 1})
+    wait_for(lambda: len(fake.requests) == 2, message="rest of the backlog")
+    assert len(re.findall(r"Model (\d+):", json.dumps(fake.requests[1]["body"]))) == 3
+    time.sleep(1)
+    assert len(fake.requests) == 2  # nothing is sent twice
+
+
+def test_new_subfolder_suggests_moves_but_never_moves(claude, monkeypatch):
+    import layerlog.services.organize as organize
+
+    monkeypatch.setattr(organize, "POLL_SECONDS", 0.3)
+    api, fake = claude
+    _calibration, printer = library(api)
+    api.patch("/api/settings/organize", json={"mode": "auto", "auto_threshold": 0.7})
+    api.patch("/api/settings/claude", json={"enabled": True, "use_images": False})
+    projects = {p["name"]: p["id"] for p in api.get("/api/projects").json()}
+    toolhead, skirt = projects["Voron toolhead"], projects["Voron skirt"]
+
+    def into(name):
+        return lambda text: {"folder_id": int(re.search(rf"- (\d+): [^\n]*{name} —", text).group(1)),
+                             "confidence": 0.95, "reason": f"Belongs in {name}."}
+
+    fake.answers = {toolhead: into("Toolhead"), skirt: into("Printer parts")}
+    sub = folder(api, "Toolhead", printer)
+    moves = wait_for(lambda: api.get("/api/organize/suggestions", params={"folder": printer}).json(),
+                     message="suggested move")
+    assert [(m["project"]["id"], m["current"]["id"], m["category"]["id"]) for m in moves] == [(toolhead, printer, sub)]
+    # confident and in auto mode, but filed models are never moved without you
+    assert api.get(f"/api/projects/{toolhead}").json()["category_id"] == printer
+    status = api.get("/api/organize/status").json()
+    assert status["pending_new"] == 0 and status["moves"] == [{"folder": {"id": printer, "path": [
+        {"id": printer, "name": "Printer parts"}]}, "count": 1}]
     sent = {int(i) for r in fake.requests for i in re.findall(r"Model (\d+):", json.dumps(r["body"]))}
-    assert sent == {new}
+    assert sent == {toolhead, skirt, projects["Voron belt clamp"]}
+    assert "Currently in folder" in json.dumps(fake.requests[0]["body"])
+    api.post(f"/api/organize/suggestions/{moves[0]['id']}/accept")
+    assert api.get(f"/api/projects/{toolhead}").json()["category_id"] == sub
+
+
+def test_learning_leaves_the_model_itself_out():
+    from layerlog.services.organize import Learner
+
+    learner = Learner([(1, ["voron", "skirt"]), (1, ["voron", "clamp"]), (2, ["benchy"]), (2, ["cube"])], 2)
+    assert learner.predict(["voron", "skirt"])[0] == 1
+    # re-checking a filed model: without its own vote, folder 1 is down to one example (< 2)
+    assert learner.predict(["voron", "skirt"], exclude=(1, ["voron", "skirt"])) is None
 
 
 def test_more_confident_learning_beats_a_less_sure_claude(claude):

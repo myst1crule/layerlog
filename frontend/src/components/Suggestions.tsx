@@ -67,11 +67,18 @@ function MergeOffer({ sg, onDone }: { sg: Suggestion; onDone: () => void }) {
   );
 }
 
-/** Pending folder suggestions with accept / dismiss, for the Library. */
-export function SuggestionsPanel({ categories }: { categories: Category[] }) {
+const pathText = (path: { name: string }[]) => path.map((p) => p.name).join(" › ");
+
+/** Pending suggestions with accept / dismiss, for the Library: for new models in Uncategorized,
+ * or (with folderId) suggested moves for the models in a folder. */
+export function SuggestionsPanel({ categories, folderId }: { categories: Category[]; folderId?: number }) {
   const live = useLive();
   const toast = useToast();
-  const list = useApi<Suggestion[]>("/organize/suggestions", [live.libraryVersion]);
+  const moves = folderId !== undefined;
+  const list = useApi<Suggestion[]>(moves ? `/organize/suggestions?folder=${folderId}` : "/organize/suggestions?uncategorized=true", [
+    live.libraryVersion,
+    folderId,
+  ]);
   const status = useApi<OrganizeStatus>("/organize/status", [live.libraryVersion]);
   const decide = useDecide(() => list.reload());
   const [busy, setBusy] = useState(false);
@@ -89,23 +96,28 @@ export function SuggestionsPanel({ categories }: { categories: Category[] }) {
     }
   };
   const running = status.data?.running;
+  if (moves && !items.length) return null;
   return (
     <div className="panel suggestions-panel">
       <div className="panel-title">
         <div>
-          <h2>Folder suggestions</h2>
+          <h2>{moves ? "Suggested moves" : "Folder suggestions"}</h2>
           <div className="muted small">
             {running
               ? status.data?.message ?? "Working…"
               : items.length
-                ? `${items.length} waiting for you. Nothing moves until you accept.`
+                ? moves
+                  ? `${items.length} model${items.length === 1 ? "" : "s"} here may fit better elsewhere (checked because a subfolder was added). Nothing moves until you accept.`
+                  : `${items.length} waiting for you. Nothing moves until you accept.`
                 : "No suggestions waiting."}
           </div>
         </div>
         <div className="row">
-          <button className="btn btn-sm" onClick={run} disabled={busy || running} title="Rules, learning and (if switched on) Claude">
-            <Icon name="refresh" size={14} /> {running ? "Working…" : "Suggest folders"}
-          </button>
+          {!moves && (
+            <button className="btn btn-sm" onClick={run} disabled={busy || running} title="Rules, learning and (if switched on) Claude">
+              <Icon name="refresh" size={14} /> {running ? "Working…" : "Suggest folders"}
+            </button>
+          )}
           {items.length > 1 && (
             <button
               className="btn btn-sm btn-primary"
@@ -144,6 +156,7 @@ export function SuggestionsPanel({ categories }: { categories: Category[] }) {
                     {folder.text && (
                       <>
                         <Icon name="chevron-right" size={14} className="faint" />
+                        {sg.current && <span className="muted small">move from {pathText(sg.current.path)} to</span>}
                         <span className="suggest-folder">
                           <Icon name="folder" size={14} /> {folder.text}
                           {folder.isNew && <span className="source-pill">new</span>}
@@ -193,7 +206,15 @@ export function SuggestionBar({ projectId, categories, onFiled }: { projectId: n
     <div className="suggest-bar">
       <Icon name="folder" size={16} />
       <span>
-        Suggested: <strong>{folder.text || "no folder"}</strong>
+        {sg.current ? (
+          <>
+            Suggested move: {pathText(sg.current.path)} → <strong>{folder.text}</strong>
+          </>
+        ) : (
+          <>
+            Suggested: <strong>{folder.text || "no folder"}</strong>
+          </>
+        )}
         {folder.isNew && " (new folder)"}
         {sg.tags.length > 0 && <> · {sg.tags.map((t) => `#${t}`).join(" ")}</>} <Confidence sg={sg} />
         {sg.reason && <span className="muted"> {sg.reason}</span>}

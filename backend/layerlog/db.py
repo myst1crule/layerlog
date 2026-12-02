@@ -41,7 +41,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
         "CREATE INDEX IF NOT EXISTS ix_jobs_slice_id ON jobs (slice_id)",
     ]),
     (6, []),  # the deleted_jobs table comes from create_all()
-    (7, []),  # the suggestions table comes from create_all()
+    (7, []),  # suggestions, image_hashes and not_duplicates tables come from create_all()
 ]
 
 

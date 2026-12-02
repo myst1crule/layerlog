@@ -25,6 +25,9 @@ def suggestion_json(row: Suggestion, project: Project, tree: Tree, thumb: int | 
         "id": row.id,
         "project": {"id": project.id, "name": project.name, "category_id": project.category_id,
                     "thumbnail_url": file_url(thumb)},
+        # set for a filed model: the suggestion is to move it from here
+        "current": {"id": project.category_id, "path": tree.path(project.category_id)}
+        if project.category_id in tree.cats else None,
         "source": row.source,
         "category": {"id": row.category_id, "path": tree.path(row.category_id)} if row.category_id in tree.cats else None,
         "new_folder": row.new_folder,
@@ -39,12 +42,18 @@ def suggestion_json(row: Suggestion, project: Project, tree: Tree, thumb: int | 
 
 
 @router.get("/suggestions")
-def list_suggestions(status: str = "pending", project_id: int | None = None, s: Session = Depends(get_session)):
+def list_suggestions(status: str = "pending", project_id: int | None = None, folder: int | None = None,
+                     uncategorized: bool = False, s: Session = Depends(get_session)):
+    """folder: suggested moves for the models in that folder; uncategorized: only new models."""
     query = select(Suggestion, Project).join(Project, Project.id == Suggestion.project_id)
     if project_id is not None:
         query = query.where(Suggestion.project_id == project_id)
     elif status != "all":
         query = query.where(Suggestion.status.in_(status.split(",")))
+    if folder is not None:
+        query = query.where(Project.category_id == folder)
+    elif uncategorized:
+        query = query.where(Project.category_id.is_(None))
     rows = s.execute(query.order_by(Suggestion.confidence.desc(), Suggestion.created_at.desc()).limit(500)).all()
     tree = Tree(s)
     profiles = load_profiles(s, [p.id for _, p in rows]) if rows else {}
@@ -99,8 +108,42 @@ async def run(body: RunIn, s: Session = Depends(get_session), ctx: AppContext = 
     return {"queued": len(ids)}
 
 
+@router.get("/duplicates")
+async def duplicates(ctx: AppContext = Depends(get_ctx)):
+    """Models you seem to have twice (same mesh, same thumbnail or near-identical names)."""
+    pairs = await asyncio.to_thread(ctx.duplicates.find)
+    return await asyncio.to_thread(ctx.duplicates.to_json, pairs)
+
+
+class PairIn(BaseModel):
+    a: int
+    b: int
+
+
+@router.post("/duplicates/dismiss")
+def dismiss_duplicate(body: PairIn, s: Session = Depends(get_session), ctx: AppContext = Depends(get_ctx)):
+    if body.a == body.b or s.get(Project, body.a) is None or s.get(Project, body.b) is None:
+        raise HTTPException(404, "Model not found")
+    s.close()
+    ctx.duplicates.dismiss(body.a, body.b)
+    return {"ok": True}
+
+
 @router.get("/status")
 def status(s: Session = Depends(get_session), ctx: AppContext = Depends(get_ctx)):
-    pending = len(s.execute(select(Suggestion.id).where(Suggestion.status == "pending")).all())
+    rows = s.execute(select(Project.category_id).join(Suggestion, Suggestion.project_id == Project.id)
+                     .where(Suggestion.status == "pending")).scalars().all()
+    tree = Tree(s)
+    moves: dict[int, int] = {}
+    for cid in rows:
+        if cid is not None:
+            moves[cid] = moves.get(cid, 0) + 1
     ready, why = ctx.organizer.claude.ready()
-    return {**ctx.organizer.state, "pending": pending, "claude_ready": ready, "claude_unavailable": why}
+    try:
+        duplicates = len(ctx.duplicates.find())
+    except Exception:  # never let the status badge fail over the duplicate check
+        duplicates = 0
+    return {**ctx.organizer.state, "pending": len(rows), "pending_new": sum(1 for c in rows if c is None),
+            "duplicates": duplicates,
+            "moves": [{"folder": {"id": cid, "path": tree.path(cid)}, "count": n} for cid, n in sorted(moves.items())],
+            "claude_ready": ready, "claude_unavailable": why}

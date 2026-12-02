@@ -71,6 +71,17 @@ export function useLocalStorage<T>(key: string, initial: T): [T, (v: T) => void]
   return [value, set];
 }
 
+export type HiddenResults = { failed: boolean; cancelled: boolean };
+
+/** "Hide failed" / "Hide cancelled" view options, shared by Print history and the Library and
+ * remembered in this browser. Returns the value, its setter and the `hide` API parameter
+ * (leaving out a result that `showing` explicitly asks for, e.g. the Failed filter). */
+export function useHiddenResults(showing?: string): [HiddenResults, (v: HiddenResults) => void, string] {
+  const [hidden, setHidden] = useLocalStorage<HiddenResults>("layerlog.hide", { failed: false, cancelled: false });
+  const param = (["failed", "cancelled"] as const).filter((r) => hidden[r] && showing !== r).join(",");
+  return [hidden, setHidden, param];
+}
+
 /** Ticks every `ms` so relative times / ETAs stay fresh. */
 export function useNow(ms = 30000): number {
   const [now, setNow] = useState(() => Date.now());

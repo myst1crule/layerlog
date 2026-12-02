@@ -19,6 +19,7 @@ class AppContext:
         from .moonraker.manager import PrinterManager
         from .services.inbox import InboxWatcher
         from .services.jobs import JobService
+        from .services.duplicates import DuplicateFinder
         from .services.organize import Organizer
         from .services.parts import PartService
         from .services.projects import ProjectService
@@ -38,6 +39,7 @@ class AppContext:
         self.slices = SliceService(self)
         self.inbox = InboxWatcher(self)
         self.organizer = Organizer(self)
+        self.duplicates = DuplicateFinder(self)
         self._tasks: set[asyncio.Task] = set()
 
     def spawn(self, coro: Coroutine, name: str | None = None) -> asyncio.Task:

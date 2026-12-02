@@ -9,7 +9,8 @@ import { jobDuration } from "../components/JobCard";
 import { PartsMeter } from "../components/Parts";
 import { ConfirmButton, Empty, ErrorBox, FilamentDots, Loading, Modal, ResultBadge, Stars, TagInput, Thumb, useToast } from "../components/ui";
 import { date, grams, relative } from "../format";
-import { useApi, useDebounced, useDocumentTitle, useLocalStorage } from "../hooks";
+import { HideToggles } from "../components/HideToggles";
+import { useApi, useDebounced, useDocumentTitle, useHiddenResults, useLocalStorage } from "../hooks";
 import { useLive } from "../live";
 
 type Item =
@@ -97,7 +98,9 @@ export default function LibraryPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
 
+  const [hidden, setHidden, hide] = useHiddenResults();
   const query = new URLSearchParams({ mode: location.all && mode === "models" ? "prints" : mode, sort, limit: String(limit) });
+  if (hide) query.set("hide", hide);
   if (location.model) query.set("model", location.model);
   else if (location.tag) query.set("tag", location.tag);
   else if (params.get("q")) query.set("q", params.get("q")!);
@@ -369,6 +372,7 @@ export default function LibraryPage() {
               </button>
             </div>
           )}
+          <HideToggles hidden={hidden} onChange={setHidden} />
           <span className="grow" />
           <select className="select" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort">
             <option value="recent">Recently printed</option>
@@ -406,7 +410,8 @@ export default function LibraryPage() {
         {listing.error && <ErrorBox message={listing.error} onRetry={listing.reload} />}
         {loc?.type === "model" && <ModelFilesPanel projectId={loc.model!.id} deps={[live.projectsVersion]} />}
         {loc?.type === "uncategorized" && <SuggestionsPanel categories={categories.data?.categories ?? []} />}
-        {loc?.type === "root" && <SuggestionBanner onOpen={() => go({ c: "uncategorized" })} />}
+        {loc?.type === "category" && <SuggestionsPanel categories={categories.data?.categories ?? []} folderId={loc.category!.id} />}
+        {loc?.type === "root" && <SuggestionBanner onOpen={go} />}
         {!data ? (
           <Loading />
         ) : items.length === 0 ? (
@@ -1260,17 +1265,40 @@ function TagModal({ tag, onClose, onDone }: { tag: TagInfo; onClose: () => void;
   );
 }
 
-function SuggestionBanner({ onOpen }: { onOpen: () => void }) {
+function SuggestionBanner({ onOpen }: { onOpen: (next: Record<string, string>) => void }) {
   const live = useLive();
-  const status = useApi<OrganizeStatus>("/organize/status", [live.libraryVersion]);
-  if (!status.data?.pending) return null;
+  const status = useApi<OrganizeStatus>("/organize/status", [live.libraryVersion, live.projectsVersion]);
+  if (!status.data?.pending && !status.data?.duplicates) return null;
+  const s = status.data;
   return (
-    <button className="suggest-banner" onClick={onOpen}>
-      <Icon name="folder" size={16} />
-      <span>
-        <strong>{status.data.pending}</strong> folder suggestion{status.data.pending === 1 ? "" : "s"} waiting for you in Uncategorized
-      </span>
-      <Icon name="chevron-right" size={16} />
-    </button>
+    <>
+      {s.pending_new > 0 && (
+        <button className="suggest-banner" onClick={() => onOpen({ c: "uncategorized" })}>
+          <Icon name="folder" size={16} />
+          <span>
+            <strong>{s.pending_new}</strong> folder suggestion{s.pending_new === 1 ? "" : "s"} waiting for you in Uncategorized
+          </span>
+          <Icon name="chevron-right" size={16} />
+        </button>
+      )}
+      {s.duplicates > 0 && (
+        <Link className="suggest-banner" to="/duplicates">
+          <Icon name="link" size={16} />
+          <span>
+            <strong>{s.duplicates}</strong> possible duplicate{s.duplicates === 1 ? "" : "s"}: models you seem to have twice
+          </span>
+          <Icon name="chevron-right" size={16} />
+        </Link>
+      )}
+      {s.moves.map((m) => (
+        <button key={m.folder.id} className="suggest-banner" onClick={() => onOpen({ c: String(m.folder.id) })}>
+          <Icon name="folder" size={16} />
+          <span>
+            <strong>{m.count}</strong> suggested move{m.count === 1 ? "" : "s"} in {m.folder.path.map((p) => p.name).join(" › ")}
+          </span>
+          <Icon name="chevron-right" size={16} />
+        </button>
+      ))}
+    </>
   );
 }

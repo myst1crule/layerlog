@@ -15,6 +15,7 @@ from ..services.jobs import FAILED_STATUSES
 from ..services.lineage import job_lineage
 from ..util import clean_setting, normalize_color
 from .deps import get_ctx, get_session, not_found
+from .filters import hide_clause
 from .library import Tree, tag_filter
 from .serialize import attachment_json, filament_json, job_brief, job_detail
 
@@ -68,6 +69,7 @@ def list_jobs(
     printer_id: int | None = None,
     project_id: int | None = None,
     result: str | None = Query(None, description="comma separated: success,failed,cancelled,printing"),
+    hide: str | None = Query(None, description="comma separated results to leave out: failed,cancelled"),
     q: str | None = None,
     tag: str | None = None,
     category: str | None = Query(None, description="category id (includes sub-categories) or 'none'"),
@@ -87,6 +89,9 @@ def list_jobs(
         stmt = stmt.where(Job.project_id == project_id)
     if result:
         stmt = stmt.where(or_(*[_result_clause(r.strip()) for r in result.split(",") if r.strip()]))
+    hidden = hide_clause(hide)
+    if hidden is not None:
+        stmt = stmt.where(hidden)
     if q:
         like = f"%{q.strip()}%"
         stmt = stmt.where(or_(Job.filename.ilike(like), Job.title.ilike(like), Job.notes.ilike(like),

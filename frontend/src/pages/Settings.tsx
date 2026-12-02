@@ -49,9 +49,14 @@ export default function SettingsPage() {
             </div>
           </div>
           {status.data && (
-            <Link className="btn btn-sm" to="/library?c=uncategorized">
-              <Icon name="folder" size={14} /> {status.data.pending} waiting
-            </Link>
+            <div className="row">
+              <Link className="btn btn-sm" to="/library">
+                <Icon name="folder" size={14} /> {status.data.pending} waiting
+              </Link>
+              <Link className="btn btn-sm" to="/duplicates" title="Models you seem to have twice (found on this server, no AI)">
+                <Icon name="link" size={14} /> {status.data.duplicates} possible duplicate{status.data.duplicates === 1 ? "" : "s"}
+              </Link>
+            </div>
           )}
         </div>
         <div className="settings-grid">
@@ -337,8 +342,8 @@ function ClaudePanel({ data, onSave }: { data: AppSettings; onSave: (patch: Part
           <Icon name="refresh" size={14} /> {testing ? "Checking…" : "Test key"}
         </button>
         <span className="muted small">
-          Free: only checks that the key works. Models added before you switched Claude on aren't sent automatically; use Suggest folders in Library ›
-          Uncategorized for those.
+          Free: only checks that the key works. Once Claude is on, models already in Uncategorized are worked through in the background too, 12
+          at a time, until they're done or the monthly limit is reached.
         </span>
       </div>
     </div>

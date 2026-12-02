@@ -36,7 +36,7 @@ MAX_IMAGE_BYTES = 1_500_000
 
 SYSTEM_PROMPT = """You help organise a self-hosted 3D-printing library. Each model is something the owner printed or plans to print: a name, the file names it came in, the names of the objects inside it, the G-code names it was printed as, its tags and, when there is one, the slicer's thumbnail.
 
-For each model in the request, decide which existing folder it belongs in, using the folder names, the models already filed in each folder, and the example pictures. Prefer the most specific folder that fits. If no folder fits well, leave folder_id null and, if new folders are allowed, propose a short folder name (and its parent folder id, or null for the top level); give the same new name to models in this request that belong together. If new folders aren't allowed and nothing fits, leave both empty and say so in the reason.
+For each model in the request, decide which existing folder it belongs in, using the folder names, the models already filed in each folder, and the example pictures. Prefer the most specific folder that fits. If no folder fits well, leave folder_id null and, if new folders are allowed, propose a short folder name (and its parent folder id, or null for the top level); give the same new name to models in this request that belong together. If new folders aren't allowed and nothing fits, leave both empty and say so in the reason. Some models are already filed ("Currently in folder …"), usually because a new subfolder was just added: give the folder that fits best, which is their current folder if it still does.
 
 confidence is your honest probability (0 to 1) that the owner would agree with the folder. reason is one short sentence the owner will read. tags: up to three short lowercase tags, preferring tags already in use; an empty list when tags aren't wanted. same_as lists ids of library models that are very likely the same design (renamed, re-sliced or re-downloaded), which the owner may merge; similar_to lists ids of library models that are the same kind of thing. Only use ids that appear in the request."""
 
@@ -229,10 +229,12 @@ class ClaudeCategorizer:
         blocks[-1]["cache_control"] = {"type": "ephemeral"}
         return blocks, paths
 
-    def _items(self, chunk: list["ModelProfile"], cl: dict) -> list[dict[str, Any]]:
+    def _items(self, chunk: list["ModelProfile"], cl: dict, paths: dict[int, str]) -> list[dict[str, Any]]:
         blocks: list[dict[str, Any]] = [{"type": "text", "text": "Models to organise:"}]
         for p in chunk:
             details = [f"Model {p.project_id}: “{p.name}”"]
+            if p.category_id in paths:
+                details.append(f"Currently in folder {p.category_id} ({paths[p.category_id]})")
             if p.files:
                 details.append("Files: " + ", ".join(p.files[:10]))
             if p.objects:
@@ -258,12 +260,16 @@ class ClaudeCategorizer:
         library, paths = self._library(profiles, cl)
         results: dict[int, Proposal | None] = {}
         for start in range(0, len(items), BATCH_SIZE):
-            ok, why = self.ready()
-            if not ok:
-                raise ClaudeError(why or "Claude isn't available.")
             chunk = items[start:start + BATCH_SIZE]
-            answer = self._ask(library, self._items(chunk, cl), cl, effort="low" if len(chunk) <= 2 else "medium",
-                               models=len(chunk))
+            try:
+                ok, why = self.ready()
+                if not ok:
+                    raise ClaudeError(why or "Claude isn't available.")
+                answer = self._ask(library, self._items(chunk, cl, paths), cl,
+                                   effort="low" if len(chunk) <= 2 else "medium", models=len(chunk))
+            except ClaudeError as exc:
+                exc.partial = results  # batches already answered (and paid for) are kept
+                raise
             results.update(self._read(answer, chunk, profiles, paths, cl))
         return results
 

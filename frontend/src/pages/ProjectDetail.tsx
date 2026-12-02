@@ -168,9 +168,7 @@ export default function ProjectDetailPage() {
         </div>
       </div>
 
-      {project.category_id === null && (
-        <SuggestionBar projectId={project.id} categories={categories.data?.categories ?? []} onFiled={reload} />
-      )}
+      <SuggestionBar projectId={project.id} categories={categories.data?.categories ?? []} onFiled={reload} />
       {project.files.length > 0 && (
       <div className="project-layout">
         <div className="stack">
