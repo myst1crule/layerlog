@@ -15,9 +15,11 @@ export function useApi<T>(path: string | null, deps: unknown[] = []) {
       return;
     }
     let cancelled = false;
+    // a newer request replaces this one: stop it, so slow responses can't pile up on the server
+    const controller = new AbortController();
     setLoading(true);
     api
-      .get<T>(path)
+      .get<T>(path, controller.signal)
       .then((result) => {
         if (!cancelled) {
           setData(result);
@@ -32,6 +34,7 @@ export function useApi<T>(path: string | null, deps: unknown[] = []) {
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, tick, ...deps]);

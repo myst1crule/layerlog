@@ -139,10 +139,10 @@ def status(s: Session = Depends(get_session), ctx: AppContext = Depends(get_ctx)
         if cid is not None:
             moves[cid] = moves.get(cid, 0) + 1
     ready, why = ctx.organizer.claude.ready()
-    try:
-        duplicates = len(ctx.duplicates.find())
-    except Exception:  # never let the status badge fail over the duplicate check
-        duplicates = 0
+    # never wait for a duplicate scan here: the last result (None before the first one) and a
+    # nudge to refresh it in the background
+    duplicates = ctx.duplicates.cached_count()
+    ctx.duplicates.refresh_soon()
     return {**ctx.organizer.state, "pending": len(rows), "pending_new": sum(1 for c in rows if c is None),
             "duplicates": duplicates,
             "moves": [{"folder": {"id": cid, "path": tree.path(cid)}, "count": n} for cid, n in sorted(moves.items())],

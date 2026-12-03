@@ -1281,7 +1281,7 @@ function SuggestionBanner({ onOpen }: { onOpen: (next: Record<string, string>) =
           <Icon name="chevron-right" size={16} />
         </button>
       )}
-      {s.duplicates > 0 && (
+      {(s.duplicates ?? 0) > 0 && (
         <Link className="suggest-banner" to="/duplicates">
           <Icon name="link" size={16} />
           <span>

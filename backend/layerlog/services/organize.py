@@ -21,6 +21,7 @@ import logging
 import math
 import re
 import threading
+import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -39,6 +40,7 @@ log = logging.getLogger(__name__)
 
 SETTLE_SECONDS = 15  # let a new model collect its first print's details before judging it
 POLL_SECONDS = 20
+MIN_PASS_SECONDS = 5  # at most one pass this often, however many events arrive
 RESORT_MIN_CONFIDENCE = 0.6  # a filed model only gets a "move it" suggestion at this confidence or more
 TWIN_CONFIDENCE = 0.9  # an exact copy of a filed model goes in the same folder
 WAKE_EVENTS = {"projects_changed", "job_updated", "jobs_synced"}
@@ -243,13 +245,19 @@ class Organizer:
                         self._wake.set()
 
             watcher = asyncio.create_task(watch())
+            last_pass = 0.0
             try:
                 while True:
                     try:
                         await asyncio.wait_for(self._wake.wait(), POLL_SECONDS)
                     except asyncio.TimeoutError:
                         pass
+                    # a history import fires events constantly: collapse them into one pass at a time
+                    pause = MIN_PASS_SECONDS - (time.monotonic() - last_pass)
+                    if pause > 0:
+                        await asyncio.sleep(pause)
                     self._wake.clear()
+                    last_pass = time.monotonic()
                     for step in (self.process_new, self.process_resort, self.process_backlog):
                         try:
                             await asyncio.to_thread(step)
@@ -399,12 +407,10 @@ class Organizer:
         return self._store(results, org, asked)
 
     def _twins(self) -> dict[int, list[int]]:
-        """Exact copies of each model found by the duplicate finder (no AI involved)."""
-        try:
-            pairs = self.ctx.duplicates.find()
-        except Exception:
-            log.exception("duplicate check failed")
-            return {}
+        """Exact copies of each model from the duplicate finder's last scan (no AI involved).
+        Never waits for a scan; a fresh one is started in the background if needed."""
+        pairs = self.ctx.duplicates.cached_pairs() or []
+        self.ctx.duplicates.refresh_soon()
         out: dict[int, list[int]] = defaultdict(list)
         for pair in pairs:
             if pair.kind == "same":

@@ -109,3 +109,81 @@ def test_finds_copies_and_files_them_together(api):
     assert [(p["a"]["id"], p["b"]["id"]) for p in api.get("/api/organize/duplicates").json()] == [(bracket, mount)]
     api.post(f"/api/projects/{mount}/merge", json={"into": bracket})
     assert api.get("/api/organize/duplicates").json() == []
+
+
+def test_a_slow_duplicate_scan_never_blocks_the_web_ui(api, monkeypatch):
+    """Regression: the status badge waited for the first duplicate scan while holding a
+    database connection; enough waiting requests used up the pool and froze every page."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from layerlog.services.duplicates import DuplicateFinder
+
+    def slow_scan(self):
+        time.sleep(3)
+        return []
+
+    monkeypatch.setattr(DuplicateFinder, "_find", slow_scan)
+
+    def timed(path):
+        start = time.monotonic()
+        code = api.get(path).status_code
+        return path, code, time.monotonic() - start
+
+    paths = ["/api/organize/status"] * 30 + ["/api/printers", "/api/jobs", "/api/settings", "/api/library"] * 3
+    with ThreadPoolExecutor(max_workers=50) as pool:
+        results = list(pool.map(timed, paths))
+    assert all(code == 200 for _, code, _ in results)
+    slow = sorted({(path, round(seconds, 1)) for path, _, seconds in results if seconds > 1.5})
+    assert not slow, slow
+    # the scan runs in the background: no count until it's done, then the count
+    assert api.get("/api/organize/status").json()["duplicates"] is None
+    wait_for(lambda: api.get("/api/organize/status").json()["duplicates"] == 0, timeout=10, message="scan done")
+
+
+def _synthetic_library(n, seed=1):
+    import random
+
+    rng = random.Random(seed)
+    vocab = [f"word{i}" for i in range(400)] + ["holder", "clip", "box"]  # a few very common words
+    names, files, meshes, hashes = {}, {}, {}, {}
+    for pid in range(1, n + 1):
+        names[pid] = " ".join(rng.sample(vocab, rng.randint(1, 3)) + (["holder"] if pid % 3 == 0 else []))
+        files[pid] = [f"{names[pid]}.stl"]
+        if rng.random() < 0.7:
+            meshes[pid] = {(rng.randint(10, 10**6), (rng.randint(5, 200) * 1.0,) * 3): {"triangles": 1, "size": [1, 1, 1]}}
+        if rng.random() < 0.8:
+            hashes[pid] = rng.getrandbits(64)
+    # plant copies: same mesh, near-identical thumbnails + shared words, identical names
+    for pid in range(1, n, 50):
+        if pid in meshes:
+            meshes[pid + 1] = dict(meshes[pid])
+        if pid + 2 in hashes:
+            hashes[pid + 3] = hashes[pid + 2] ^ 0b101  # 2 bits apart
+            names[pid + 3] = names[pid + 2] + " remix"
+        names[pid + 4] = names[pid + 5] = "same exact name"
+    return names, files, meshes, hashes
+
+
+def test_fast_matching_finds_what_comparing_every_pair_finds():
+    from layerlog.services.duplicates import match_pairs
+
+    names, files, meshes, hashes = _synthetic_library(400)
+    fast = match_pairs(names, files, meshes, hashes, set())
+    slow = match_pairs(names, files, meshes, hashes, set(), exhaustive=True)
+    # identical, apart from pairs matched only through a word shared by hundreds of names
+    common = {"holder"}
+    missed = [p for p in slow if p not in fast]
+    assert all({w for w in names[p.a].split()} & {w for w in names[p.b].split()} <= common for p in missed), missed
+    assert len(fast) >= 20 and all(p in slow for p in fast)
+
+
+def test_matching_scales_to_thousands_of_models():
+    import time
+
+    from layerlog.services.duplicates import match_pairs
+
+    names, files, meshes, hashes = _synthetic_library(4000, seed=2)
+    start = time.monotonic()
+    pairs = match_pairs(names, files, meshes, hashes, set())
+    assert time.monotonic() - start < 5 and len(pairs) > 50
