@@ -171,6 +171,89 @@ export interface SliceInfo {
   job_ids: number[];
 }
 
+export interface OrganizeRule {
+  id?: string | null;
+  keywords: string[];
+  category_id: number | null;
+  tags: string[];
+  enabled: boolean;
+}
+
+export interface OrganizeSettings {
+  mode: "suggest" | "auto";
+  auto_threshold: number;
+  rules_enabled: boolean;
+  rules: OrganizeRule[];
+  learning_enabled: boolean;
+  learning_min_examples: number;
+}
+
+export interface ClaudeSettings {
+  enabled: boolean;
+  enabled_at: number | null;
+  model: string;
+  when: "unsure" | "always";
+  use_images: boolean;
+  folder_examples: boolean;
+  new_folders: boolean;
+  suggest_tags: boolean;
+  monthly_limit_usd: number;
+  api_key_set: boolean;
+  api_key_source: "environment" | "settings" | null;
+  usage: { month: string; requests: number; models: number; input_tokens: number; output_tokens: number; cost_usd: number };
+}
+
+export interface AppSettings {
+  organize: OrganizeSettings;
+  claude: ClaudeSettings;
+  claude_models: { id: string; label: string; input_per_mtok: number; output_per_mtok: number }[];
+}
+
+export interface Suggestion {
+  id: number;
+  project: { id: number; name: string; category_id: number | null; thumbnail_url: string | null };
+  current: { id: number; path: CategoryRef[] } | null; // a filed model: the suggestion is to move it
+  source: "rule" | "learned" | "claude" | "none";
+  category: { id: number; path: CategoryRef[] } | null;
+  new_folder: { name: string; parent_id: number | null } | null;
+  tags: string[];
+  confidence: number;
+  reason: string | null;
+  similar: { project_id: number; name: string; same: boolean }[];
+  status: "pending" | "applied" | "accepted" | "dismissed" | "none";
+  created_at: number;
+  decided_at: number | null;
+}
+
+export interface DuplicateSide {
+  id: number;
+  name: string;
+  thumbnail_url: string | null;
+  folder: CategoryRef[];
+  prints: number;
+  files: number;
+}
+
+export interface DuplicatePair {
+  a: DuplicateSide;
+  b: DuplicateSide;
+  kind: "same" | "likely";
+  reason: string;
+}
+
+export interface OrganizeStatus {
+  running: boolean;
+  message: string | null;
+  last_error: string | null;
+  last_run: number | null;
+  pending: number;
+  pending_new: number;
+  duplicates: number;
+  moves: { folder: { id: number; path: CategoryRef[] }; count: number }[];
+  claude_ready: boolean;
+  claude_unavailable: string | null;
+}
+
 export interface PrinterStatus {
   printer_id: number;
   name?: string;

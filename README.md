@@ -24,6 +24,7 @@ For every print on every printer:
 | **Models** | Projects hold the **original** files (STL/3MF/OBJ/STEP as downloaded) and your **edited** versions (saved OrcaSlicer 3MF projects), with version history and a 3D preview in the browser. Prints are linked to the project, and to the version that existed when they started. |
 | **The 3MF behind each print, automatically** | With the [OrcaSlicer plugin](#the-orcaslicer-plugin), every slice sends the project you sliced from, and the print it produces is linked to that exact version, matched by the G-code's fingerprint. A 3MF with many objects is **stored once**: its objects are listed beneath it like files in a folder, and each one can be previewed or downloaded as an STL that's generated from the 3MF when you ask for it. |
 | **Multi-part models** | A parts checklist per model, with quantities, groups and color roles. Successful prints tick parts off automatically, counting every copy on the plate. A "Builds in progress" card on the dashboard shows what's left. See [Multi-part models](#multi-part-models). |
+| **Auto-organize** | Suggests a folder and tags for each new model, from your keyword rules, from how you've filed similar models, and optionally from Claude reviewing its thumbnail and names (which can also propose new folders and spot duplicates). Suggestions wait for you, or confident ones are filed automatically. See [Auto-organize](#auto-organize). |
 | **Library** | A file browser for everything you've printed. Folders nest as deep as you like (Functional › Electronics), and models open like folders to show their prints. Drag items onto folders or select several and move or tag them at once. Filing a model files all its prints, including future reprints, and single prints can be filed somewhere else. Tags work on prints and models and can be renamed, merged or deleted everywhere at once. See [Library](#library). |
 | **Your notes** | Good/failed override, failure reason, 1–5 star rating, tags, free-form notes and photos. |
 | **Live status** | Progress, layer, ETA and temperatures for every printer, updated in real time. |
@@ -222,6 +223,57 @@ or an inbox folder.
 The folder and tags of a print or model can also be changed from its own page, and **Print
 history** can be filtered by folder (sub-folders included) or tag.
 
+**Hide failed** and **Hide cancelled** in the Library and Print history toolbars leave those
+prints out of the list, like a file browser's view options. Your choice is remembered in the
+browser and applies to both pages. Nothing is deleted.
+
+## Auto-organize
+
+New models land in **Uncategorized**. Auto-organize suggests a folder (and tags) for each
+one, from three sources, cheapest first. Configure it under **Settings**:
+
+1. **Keyword rules** you write: "voron, stealthburner → Printer parts", or "clip\*, hook →
+   Clips & hooks + #workshop". A rule looks at the model's name, file names and object
+   names, and always wins.
+2. **Learning from your filing.** Layerlog compares the words in a new model's names with
+   the models you've already put in each folder. It only learns from models you filed
+   yourself (or whose suggestion you accepted). It runs on your server, instantly, with no
+   AI service involved.
+3. **Claude** (optional). With your Anthropic API key, Claude looks at each model's slicer
+   thumbnail and names next to your folder tree, example models and a few example pictures
+   per folder. It picks a folder, can **propose a new folder** (created only when you
+   accept), suggests tags, and points out models you **already have** under another name,
+   with a one-click merge. By default it's only asked when rules and learning aren't sure.
+
+Suggestions wait in **Library › Uncategorized** (Accept, Dismiss, or Accept all) and on each
+model's page. Switch to **File it automatically** to have confident suggestions (85% and
+up by default) filed straight away. **Suggest folders** works through everything in
+Uncategorized at once.
+
+**Adding a subfolder re-checks its parent.** Create *Printer parts › Voron* and the models
+directly in *Printer parts* are looked at again. Ones that fit the new subfolder better get
+a **suggested move**, shown in that folder and on the model's page. Models you've filed are
+never moved without you, even in *File it automatically* mode.
+
+**Duplicates, for free.** Layerlog spots models you have twice, without any AI service. It
+uses the mesh (same triangle count and size), the thumbnail (a picture fingerprint that
+ignores filament color), and the names. **Library › possible duplicates** lists the pairs:
+keep one (the other is merged into it, prints and files included) or mark them as *not
+duplicates*. A new model that's a copy of one you've already filed is suggested for the same
+folder.
+
+**Claude and costs.** Set the key in Settings (stored on your server, never shown again) or
+as `ANTHROPIC_API_KEY` in the compose file. The default model is **Claude Sonnet 5.5**, about
+half the price of Opus 5.5 and nearly as good at this. Opus 5.5 (most careful) and Haiku 5.5
+(cheapest) can be chosen in Settings. Models are sent in batches of up to 12. The library part
+of each request (folders, example models and pictures) is cached between batches, so later
+batches cost less. Settings shows the estimated spend this month, and a **monthly limit**
+(default $5) stops requests when it's reached. **Test key** checks the key without spending
+tokens. Once Claude is on, models already in Uncategorized are worked through in the
+background too, a batch every few seconds, until they're done or the limit is reached; each
+model is sent only once. What's sent: model, file, object and G-code names, tags, folder
+names and thumbnails. Nothing else from your library leaves the server.
+
 ## Multi-part models
 
 For anything printed in pieces (a printer toolhead, an articulated figure, a case with a
@@ -279,6 +331,7 @@ All optional, set as environment variables:
 | `LAYERLOG_PORT` | `8000` | Listen port inside the container |
 | `LAYERLOG_AUTO_PROJECTS` | `true` | Create a project automatically for prints of a new model |
 | `LAYERLOG_LOG_LEVEL` | `INFO` | `DEBUG` for troubleshooting |
+| `ANTHROPIC_API_KEY` | (unset) | Key for Claude in [Auto-organize](#auto-organize); can also be set in Settings |
 
 Per-printer options (G-code archiving, timelapses, snapshots, a custom snapshot URL) are in
 the printer's settings in the UI.

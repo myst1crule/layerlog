@@ -4,12 +4,14 @@ import { Icon } from "./components/Icon";
 import { useLive } from "./live";
 import ComparePage from "./pages/Compare";
 import Dashboard from "./pages/Dashboard";
+import DuplicatesPage from "./pages/Duplicates";
 import JobDetailPage from "./pages/JobDetail";
 import JobsPage from "./pages/Jobs";
 import LibraryPage from "./pages/Library";
 import PrintersPage from "./pages/Printers";
 import ProjectDetailPage from "./pages/ProjectDetail";
 import ProjectsPage from "./pages/Projects";
+import SettingsPage from "./pages/Settings";
 import StatsPage from "./pages/Stats";
 
 const NAV = [
@@ -19,6 +21,7 @@ const NAV = [
   { to: "/projects", label: "Projects", icon: "projects" },
   { to: "/stats", label: "Statistics", icon: "stats" },
   { to: "/printers", label: "Printers", icon: "printer" },
+  { to: "/settings", label: "Settings", icon: "sliders" },
 ];
 
 function ThemeToggle() {
@@ -103,6 +106,8 @@ export default function App() {
           <Route path="/projects/:id" element={<ProjectDetailPage />} />
           <Route path="/stats" element={<StatsPage />} />
           <Route path="/printers" element={<PrintersPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/duplicates" element={<DuplicatesPage />} />
           <Route path="*" element={<div className="page"><h1>Not found</h1></div>} />
         </Routes>
       </main>

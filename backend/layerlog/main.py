@@ -10,7 +10,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from . import __version__
-from .api import files, jobs, library, parts, printers, projects, slices, stats, system
+from .api import files, jobs, library, organize, parts, printers, projects, slices, stats, system
+from .api import settings as settings_api
 from .config import Settings, load_settings
 from .context import AppContext
 
@@ -52,7 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return Response("Authentication required", status_code=401,
                             headers={"WWW-Authenticate": 'Basic realm="Layerlog", charset="UTF-8"'})
 
-    for module in (system, printers, jobs, projects, library, parts, slices, files, stats):
+    for module in (system, printers, jobs, projects, library, parts, slices, settings_api, organize, files, stats):
         app.include_router(module.router, prefix="/api")
 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)

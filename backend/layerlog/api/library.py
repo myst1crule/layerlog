@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from ..context import AppContext
 from ..models import Category, Job, Project
 from .deps import get_ctx, get_session, not_found
+from .filters import hide_clause
 from .serialize import file_url, job_brief
 
 router = APIRouter(tags=["library"])
@@ -186,6 +187,8 @@ def create_category(body: CategoryIn, s: Session = Depends(get_session), ctx: Ap
     s.add(cat)
     s.commit()
     ctx.bus.publish("library_changed", {})
+    if body.parent_id is not None:
+        ctx.organizer.request_resort(body.parent_id)  # do some of the parent's models belong in here?
     tree = Tree(s)
     return category_json(cat, tree, Index(s, tree).counts()[0])
 
@@ -372,6 +375,7 @@ def browse(
     q: str | None = None,
     mode: str = Query("models", pattern="^(models|prints)$"),
     sort: str = Query("recent", pattern="^(recent|oldest|name|count)$"),
+    hide: str | None = Query(None, description="comma separated results to leave out: failed,cancelled"),
     limit: int = Query(300, ge=1, le=2000),
     offset: int = Query(0, ge=0),
 ):
@@ -471,6 +475,9 @@ def browse(
         "name": [func.lower(func.coalesce(Job.title, Job.filename)), Job.start_time.desc()],
         "count": [Job.start_time.desc()],
     }[sort]
+    hidden = hide_clause(hide)
+    if hidden is not None and job_ids:  # like a file browser's view options: only the listed prints
+        job_ids = list(s.execute(select(Job.id).where(Job.id.in_(job_ids), hidden)).scalars())
     total_prints = len(job_ids)
     prints: list[dict[str, Any]] = []
     if job_ids:

@@ -342,6 +342,47 @@ class DeletedJob(Base):
     deleted_at: Mapped[float] = mapped_column(default=now)
 
 
+class Suggestion(Base):
+    """Where auto-organize thinks a model belongs (one row per model)."""
+
+    __tablename__ = "suggestions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), unique=True)
+    source: Mapped[str] = mapped_column(String(10))  # rule | learned | claude | none
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id", ondelete="SET NULL"))
+    new_folder: Mapped[dict[str, Any] | None]  # {"name", "parent_id"}: a folder Claude proposes
+    tags: Mapped[list[str]] = mapped_column(default=list)
+    confidence: Mapped[float] = mapped_column(default=0.0)
+    reason: Mapped[str | None] = mapped_column(Text)
+    similar: Mapped[list[Any] | None] = mapped_column(default=list)  # [{"project_id", "name", "same"}]
+    # pending: waiting for you | applied: filed automatically | accepted | dismissed | none: no idea
+    status: Mapped[str] = mapped_column(String(10), default="pending", index=True)
+    applied_category_id: Mapped[int | None]  # where auto-filing put it (to tell if you moved it since)
+    claude_at: Mapped[float | None]  # when Claude last looked at it (never sent twice automatically)
+    created_at: Mapped[float] = mapped_column(default=now)
+    decided_at: Mapped[float | None]
+
+
+class ImageHash(Base):
+    """Perceptual hash of a stored image (blobs never change, so it's computed once)."""
+
+    __tablename__ = "image_hashes"
+
+    file_id: Mapped[int] = mapped_column(ForeignKey("files.id", ondelete="CASCADE"), primary_key=True)
+    dhash: Mapped[int | None]  # 64-bit difference hash, stored signed; None = too plain to compare
+
+
+class NotDuplicate(Base):
+    """Two models you said are different, so they're never offered as duplicates again."""
+
+    __tablename__ = "not_duplicates"
+
+    a: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    b: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    created_at: Mapped[float] = mapped_column(default=now)
+
+
 class KeyValue(Base):
     __tablename__ = "kv"
 

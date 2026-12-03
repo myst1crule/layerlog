@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, qs, type CategoryList, type Facets, type JobBrief, type Printer } from "../api";
+import { HideToggles } from "../components/HideToggles";
 import { Icon } from "../components/Icon";
 import { JobCard, JobRow } from "../components/JobCard";
 import { Empty, ErrorBox, Loading } from "../components/ui";
-import { useApi, useDebounced, useDocumentTitle, useLocalStorage } from "../hooks";
+import { useApi, useDebounced, useDocumentTitle, useHiddenResults, useLocalStorage } from "../hooks";
 import { useLive } from "../live";
 
 const PAGE = 48;
@@ -53,7 +54,8 @@ export default function JobsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
 
-  const query = qs({ ...filters, q, limit, offset: 0 });
+  const [hidden, setHidden, hide] = useHiddenResults(filters.result);
+  const query = qs({ ...filters, q, hide, limit, offset: 0 });
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -72,7 +74,7 @@ export default function JobsPage() {
     };
   }, [query, live.jobsVersion]);
 
-  const activeFilters = Object.entries(filters).some(([k, v]) => k !== "sort" && v) || q;
+  const activeFilters = Object.entries(filters).some(([k, v]) => k !== "sort" && v) || q || hide;
 
   return (
     <div className="page">
@@ -106,6 +108,7 @@ export default function JobsPage() {
             </button>
           ))}
         </div>
+        <HideToggles hidden={hidden} onChange={(v) => (setHidden(v), setLimit(PAGE))} showing={filters.result} />
         <select className="select" value={filters.printer_id} onChange={(e) => set("printer", e.target.value)} aria-label="Printer">
           <option value="">All printers</option>
           {printers.data?.map((p) => (
