@@ -23,7 +23,7 @@ For every print on every printer:
 | **Finish snapshot** | A webcam still taken when the print ends. |
 | **Models** | Projects hold the **original** files (STL/3MF/OBJ/STEP as downloaded) and your **edited** versions (saved OrcaSlicer 3MF projects), with version history and a 3D preview in the browser. Prints are linked to the project, and to the version that existed when they started. |
 | **The 3MF behind each print, automatically** | With the [OrcaSlicer plugin](#the-orcaslicer-plugin), every slice sends the project you sliced from, and the print it produces is linked to that exact version, matched by the G-code's fingerprint. A 3MF with many objects is **stored once**: its objects are listed beneath it like files in a folder, and each one can be previewed or downloaded as an STL that's generated from the 3MF when you ask for it. |
-| **Multi-part models** | A parts checklist per model, with quantities, groups and color roles. Successful prints tick parts off automatically, counting every copy on the plate. A "Builds in progress" card on the dashboard shows what's left. See [Multi-part models](#multi-part-models). |
+| **Multi-part models** | A parts checklist per model, with quantities, groups and color roles. Combine separately printed pieces (a box, its lid, the hinges) into one project from the Library. Successful prints tick parts off automatically, counting every copy on the plate. A "Builds in progress" card on the dashboard shows what's left. See [Multi-part models](#multi-part-models). |
 | **Auto-organize** | Suggests a folder and tags for each new model, from your keyword rules, from how you've filed similar models, and optionally from Claude reviewing its thumbnail and names (which can also propose new folders and spot duplicates). Suggestions wait for you, or confident ones are filed automatically. See [Auto-organize](#auto-organize). |
 | **Library** | A file browser for everything you've printed. Folders nest as deep as you like (Functional › Electronics), and models open like folders to show their prints. Drag items onto folders or select several and move or tag them at once. Filing a model files all its prints, including future reprints, and single prints can be filed somewhere else. Tags work on prints and models and can be renamed, merged or deleted everywhere at once. See [Library](#library). |
 | **Your notes** | Good/failed override, failure reason, 1–5 star rating, tags, free-form notes and photos. |
@@ -215,8 +215,9 @@ or an inbox folder.
 - **Browsing:** grid or list view, sorting, *Models* or *Prints* mode, search across
   everything, **All prints** for a flat list, and a details pane for the selected item.
 - **Organising:** drag items onto a folder (in the grid, the tree or the breadcrumbs). Or
-  select several items (Ctrl/⌘-click, Shift-click, or the checkboxes) and use **Move to…**
-  or **Tags…**. Folders can be dragged into other folders.
+  select several items (Ctrl/⌘-click, Shift-click, or the checkboxes) and use **Move to…**,
+  **Tags…** or **Combine…** (see [Multi-part models](#multi-part-models)). Folders can be
+  dragged into other folders.
 - **Keyboard:** arrow keys move the selection, Enter opens, Backspace goes up a level,
   Ctrl/⌘-A selects everything.
 
@@ -279,6 +280,14 @@ names and thumbnails. Nothing else from your library leaves the server.
 For anything printed in pieces (a printer toolhead, an articulated figure, a case with a
 lid), a project can hold a **parts list**:
 
+- **Link pieces you printed separately.** Printed a jewelry box, then its lid, then the hinge
+  pins, and each became its own model? Select them in the Library (models or single prints)
+  and choose **Combine…**. They become one project, in the folder you pick, with each piece
+  as a part bringing along its prints and files. Open the project in the Library and the
+  checklist sits on top: what's printed, what failed, what's still to go. Add parts you
+  haven't printed yet with **+ Part**. Later prints of a piece are credited to it by name. To
+  add something to a project you already have, select it together with the project (or
+  pick *Add to an existing one*).
 - **Set it up in one click** from the project's model files (one part per STL/STEP/OBJ,
   with folders becoming groups) or from the objects you've already printed. You can also
   add parts by hand. Voron-style names are understood: `[a]_belt_clamp_x4.stl` is an
@@ -290,8 +299,9 @@ lid), a project can hold a **parts list**:
 - **Fix it by hand when needed:** set a print's parts yourself on its page (*Parts on this
   plate → Edit*; *Back to automatic* undoes it), mark a part done, or add pieces printed
   elsewhere.
-- **Where progress shows:** the project page (with a *Remaining only* filter), model tiles
-  in the Library and Projects, and **Builds in progress** on the dashboard.
+- **Where progress shows:** the model's view in the Library and its project page (both with
+  a *Remaining only* filter), model tiles in the Library and Projects, and **Builds in
+  progress** on the dashboard.
 
 ## Model files and the inbox
 

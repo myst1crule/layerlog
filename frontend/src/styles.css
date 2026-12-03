@@ -3623,3 +3623,9 @@ a.suggest-banner {
     grid-template-columns: 1fr;
   }
 }
+
+.combine-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
