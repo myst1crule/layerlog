@@ -331,6 +331,17 @@ class InboxEntry(Base):
     model_file_id: Mapped[int | None] = mapped_column(ForeignKey("model_files.id", ondelete="SET NULL"))
 
 
+class DeletedJob(Base):
+    """A print you deleted: history sync and Moonraker events must not bring it back."""
+
+    __tablename__ = "deleted_jobs"
+
+    printer_id: Mapped[int] = mapped_column(ForeignKey("printers.id", ondelete="CASCADE"), primary_key=True)
+    remote_uid: Mapped[str] = mapped_column(String(100), primary_key=True)
+    filename: Mapped[str | None] = mapped_column(String(500))
+    deleted_at: Mapped[float] = mapped_column(default=now)
+
+
 class KeyValue(Base):
     __tablename__ = "kv"
 

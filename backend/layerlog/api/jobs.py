@@ -212,13 +212,10 @@ def update_job(job_id: int, body: JobPatch, s: Session = Depends(get_session), c
 
 @router.delete("/jobs/{job_id}", status_code=204)
 def delete_job(job_id: int, s: Session = Depends(get_session), ctx: AppContext = Depends(get_ctx)):
-    job = s.get(Job, job_id)
-    if job is None:
+    if s.get(Job, job_id) is None:
         raise not_found("Job not found")
-    s.delete(job)
-    s.commit()
-    ctx.store.collect_garbage(s)
-    ctx.bus.publish("job_deleted", {"job_id": job_id})
+    s.close()
+    ctx.jobs.delete_jobs([job_id])
 
 
 @router.get("/jobs/{job_id}/lineage")

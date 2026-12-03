@@ -332,7 +332,15 @@ Browser ◄── REST + Server-Sent Events ── FastAPI
 ```
 
 - One websocket per printer, with automatic reconnects. On every (re)connect Layerlog
-  re-syncs Moonraker's history, so prints that finished while it was down are caught up.
+  re-reads Moonraker's history, so prints that finished while it was down are caught up.
+  It reads the whole history every time (only new or changed prints are processed), so it
+  doesn't depend on the printer's clock or on how a Moonraker build pages its history.
+- The first import lists every print within seconds, then archives G-code, thumbnails and
+  filament use newest print first, with progress on the Printers page. A long history on a
+  slow printer can take a while to finish; the list is complete from the start.
+- Deleted prints stay deleted: they aren't imported again on the next sync.
+- If a printer's clock is more than 5 minutes off, the Printers page says so (Moonraker
+  dates prints with the printer's clock).
 - Timelapses are matched by moonraker-timelapse's naming
   (`timelapse_<file>_<date>.mp4`) and the file time. A render-complete event triggers the
   check immediately, and a poll is the fallback.

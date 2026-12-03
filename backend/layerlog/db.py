@@ -16,7 +16,7 @@ _ADD_COLUMN = re.compile(r"^ALTER TABLE (\w+) ADD COLUMN (\w+)", re.I)
 def _columns(conn, table: str) -> set[str]:
     return {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # Ordered list of (version, [sql statements]) applied to databases older than that version.
 MIGRATIONS: list[tuple[int, list[str]]] = [
@@ -40,6 +40,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
         "ALTER TABLE jobs ADD COLUMN slice_match VARCHAR(10)",
         "CREATE INDEX IF NOT EXISTS ix_jobs_slice_id ON jobs (slice_id)",
     ]),
+    (6, []),  # the deleted_jobs table comes from create_all()
 ]
 
 

@@ -21,6 +21,21 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+CLOCK_WARN_SECONDS = 300
+
+
+def describe_offset(seconds: float) -> str:
+    """-5_270_400 -> "61 days behind"."""
+    span = abs(seconds)
+    for unit, size in (("day", 86400), ("hour", 3600), ("minute", 60)):
+        if span >= size:
+            count = round(span / size)
+            break
+    else:
+        unit, count = "second", round(span)
+    return f"{count} {unit}{'' if count == 1 else 's'} {'ahead' if seconds > 0 else 'behind'}"
+
+
 SUBSCRIBE_OBJECTS: dict[str, list[str] | None] = {
     "print_stats": None,
     "virtual_sdcard": ["progress", "is_active", "file_position"],
@@ -55,6 +70,8 @@ class PrinterConnection:
         self.components: set[str] = set()
         self.status: dict[str, dict[str, Any]] = {}
         self.server_info: dict[str, Any] = {}
+        self.clock_offset: float | None = None  # printer clock minus ours, seconds
+        self.import_progress: dict[str, int] | None = None  # history being processed: {"done", "total"}
         self.printer_info: dict[str, Any] = {}
         self.current_job_id: int | None = None
         self.current_job_estimate: float | None = None
@@ -158,6 +175,9 @@ class PrinterConnection:
             identify["api_key"] = self.config.api_key
         await self.call("server.connection.identify", identify)
         self.server_info = await self.call("server.info")
+        self.clock_offset = await self.client.clock_offset()
+        if self.clock_offset is not None and abs(self.clock_offset) > CLOCK_WARN_SECONDS:
+            log.warning("[%s] printer clock is %s", self.config.name, describe_offset(self.clock_offset))
         self.components = set(self.server_info.get("components", []))
         self.klippy_state = self.server_info.get("klippy_state")
         self.connection = "online"
@@ -298,6 +318,10 @@ class PrinterConnection:
         warnings = []
         if self.connection == "online" and not self.has_history:
             warnings.append("Moonraker's [history] component is disabled, so prints can't be recorded.")
+        if self.connection == "online" and self.clock_offset is not None and abs(self.clock_offset) > CLOCK_WARN_SECONDS:
+            warnings.append(f"This printer's clock is {describe_offset(self.clock_offset)}. Moonraker dates prints with "
+                            "it, so they show up with the wrong date here and in its own history. Turn on automatic "
+                            "time (NTP) on the printer and make sure it can reach the internet.")
         return {
             "printer_id": self.id,
             "name": self.config.name,
@@ -324,4 +348,5 @@ class PrinterConnection:
                 "timelapse": self.has_timelapse,
             },
             "warnings": warnings,
+            "import_progress": self.import_progress,
         }

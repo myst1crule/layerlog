@@ -6,13 +6,14 @@ import asyncio
 import logging
 import posixpath
 import re
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from ..models import Attachment, Job, JobFilament, JobSettings, Printer, RemoteFileCache, StoredFile
+from ..models import Attachment, DeletedJob, Job, JobFilament, JobSettings, Printer, RemoteFileCache, StoredFile
 from ..moonraker.client import MoonrakerError, web_origin
 from ..parsers.gcode import GcodeInfo, parse_gcode_file, parse_gcode_stream
 from ..parsers.settings import filaments_from_slicer, spool_to_filament
@@ -27,6 +28,9 @@ log = logging.getLogger(__name__)
 
 TERMINAL_STATUSES = {"completed", "cancelled", "error", "klippy_shutdown", "klippy_disconnect",
                      "interrupted", "server_exit"}
+HISTORY_PAGE = 100
+HISTORY_MAX_PAGES = 1000  # 100,000 prints
+
 FAILED_STATUSES = {"error", "klippy_shutdown", "klippy_disconnect", "interrupted", "server_exit"}
 VIDEO_EXTENSIONS = (".mp4", ".mkv", ".webm", ".mov", ".avi", ".gif")
 _TIMELAPSE_SUFFIX = re.compile(r"^[\d_\-.: T]+$")
@@ -147,7 +151,9 @@ class JobService:
     # -- entry points --------------------------------------------------------------------
 
     async def handle_history_event(self, conn: "PrinterConnection", action: str, payload: dict[str, Any]) -> None:
-        job_id, _created = await asyncio.to_thread(self._upsert, conn.id, payload)
+        job_id, _needs_work = await asyncio.to_thread(self._upsert, conn.id, payload)
+        if job_id is None:
+            return  # a print you deleted
         status = payload.get("status")
         if action == "added" or status == "in_progress":
             self._set_current(conn, job_id)
@@ -165,7 +171,7 @@ class JobService:
                     return
                 first_sync = not printer.history_imported
                 import_all = printer.import_history
-                cursor = printer.sync_cursor
+                added_at = printer.created_at
                 open_jobs = s.execute(
                     select(Job.remote_job_id).where(Job.printer_id == conn.id, Job.status == "in_progress")
                 ).scalars().all()
@@ -175,15 +181,15 @@ class JobService:
                 result = await conn.client.history_list(limit=1, order="desc")
                 payloads.update({job_uid(j): j for j in result.get("jobs", []) if j.get("status") == "in_progress"})
             else:
-                since = None if first_sync else (cursor or 0) - 1
-                start = 0
-                while True:
-                    result = await conn.client.history_list(limit=100, start=start, since=since, order="desc")
-                    batch = result.get("jobs", [])
-                    payloads.update({job_uid(j): j for j in batch})
-                    start += len(batch)
-                    if len(batch) < 100:
-                        break
+                # Always read the whole history: relying on a "since" timestamp misses prints
+                # when the printer's clock jumps, and some Moonraker builds (e.g. Creality's)
+                # cap the page size or ignore the sort order. Only new or changed entries are
+                # processed below, so this stays cheap.
+                fetched = await self._fetch_history(conn)
+                if not import_all:  # you chose to start fresh: only prints since the printer was added
+                    fetched = {uid: j for uid, j in fetched.items()
+                               if j.get("status") == "in_progress" or (to_float(j.get("start_time")) or 0) >= added_at - 60}
+                payloads.update(fetched)
             for remote_id in open_jobs:
                 if remote_id:
                     try:
@@ -195,26 +201,23 @@ class JobService:
                         if exc.status == 404:
                             await asyncio.to_thread(self._mark_lost, conn.id, remote_id)
 
+            # Phase 1: record every print straight away (history data only, which is quick), so
+            # the list is complete within seconds even for a printer with years of history.
             ordered = sorted(payloads.values(), key=lambda j: to_float(j.get("start_time")) or 0)
-            if ordered:
-                log.info("[%s] syncing %d history entries", conn.config.name, len(ordered))
-            backfilled: list[int] = []
-            for payload in ordered:
-                job_id, _ = await asyncio.to_thread(self._upsert, conn.id, payload)
+            work = await asyncio.to_thread(self._upsert_many, conn.id, ordered)
+            for job_id, payload in work:
                 if payload.get("status") == "in_progress":
                     self._set_current(conn, job_id)
-                else:
-                    backfilled.append(job_id)
-                try:
-                    await self.process(conn, job_id, live=payload.get("status") == "in_progress", backfill=True)
-                except Exception:
-                    log.exception("[%s] failed processing job %s", conn.config.name, job_id)
+            backfilled = [job_id for job_id, payload in work if payload.get("status") != "in_progress"]
+            if work:
+                log.info("[%s] synced %d new or changed history entries (of %d)", conn.config.name,
+                         len(work), len(ordered))
 
             max_start = max((to_float(j.get("start_time")) or 0 for j in ordered), default=None)
             with self.db.session() as s:
                 printer = s.get(Printer, conn.id)
                 if printer is not None:
-                    printer.history_imported = True
+                    printer.history_imported = True  # a restart resumes phase 2, not the import
                     if max_start:
                         printer.sync_cursor = max(printer.sync_cursor or 0, max_start)
                     elif printer.sync_cursor is None:
@@ -226,7 +229,27 @@ class JobService:
             elif backfilled:
                 await asyncio.to_thread(self._mark_timelapse_none, backfilled)
             conn.publish(force=True)
-            self.ctx.bus.publish("jobs_synced", {"printer_id": conn.id, "count": len(ordered)})
+            self.ctx.bus.publish("jobs_synced", {"printer_id": conn.id, "count": len(work)})
+
+            # Phase 2: archive G-code, thumbnails and filament use, newest print first. This is
+            # the slow part (a download per print); prints show up in phase 1 regardless.
+            if work:
+                conn.import_progress = {"done": 0, "total": len(work)}
+                conn.publish(force=True)
+                last_refresh = time.monotonic()
+                for done, (job_id, payload) in enumerate(reversed(work), start=1):
+                    try:
+                        await self.process(conn, job_id, live=payload.get("status") == "in_progress", backfill=True)
+                    except Exception:
+                        log.exception("[%s] failed processing job %s", conn.config.name, job_id)
+                    conn.import_progress = {"done": done, "total": len(work)}
+                    conn.publish()
+                    if time.monotonic() - last_refresh > 5:
+                        self.ctx.bus.publish("jobs_synced", {"printer_id": conn.id, "count": done})
+                        last_refresh = time.monotonic()
+                conn.import_progress = None
+                conn.publish(force=True)
+                self.ctx.bus.publish("jobs_synced", {"printer_id": conn.id, "count": len(work)})
 
     async def on_spool_changed(self, conn: "PrinterConnection", spool_id: int | None) -> None:
         if spool_id is None or conn.current_job_id is None:
@@ -245,18 +268,94 @@ class JobService:
 
     # -- database helpers ----------------------------------------------------------------
 
-    def _upsert(self, printer_id: int, payload: dict[str, Any]) -> tuple[int, bool]:
+    async def _fetch_history(self, conn: "PrinterConnection") -> dict[str, dict[str, Any]]:
+        """Every entry in Moonraker's history, keyed by uid.
+
+        Pages until the reported total is reached or a page brings nothing new, so it works
+        whatever page size the server allows and whichever order it returns, and can't loop
+        forever on a server that ignores ``start``."""
+        payloads: dict[str, dict[str, Any]] = {}
+        start = 0
+        for _ in range(HISTORY_MAX_PAGES):
+            result = await conn.client.history_list(limit=HISTORY_PAGE, start=start, order="desc")
+            batch = (result.get("jobs") or []) if isinstance(result, dict) else []
+            before = len(payloads)
+            for entry in batch:
+                payloads[job_uid(entry)] = entry
+            total = result.get("count") if isinstance(result, dict) else None
+            start += len(batch)
+            if not batch or len(payloads) == before:
+                break
+            if isinstance(total, int) and len(payloads) >= total:
+                break
+        return payloads
+
+    def _upsert(self, printer_id: int, payload: dict[str, Any]) -> tuple[int | None, bool]:
+        """Insert or update a print from a history entry. Returns (job id, needs processing);
+        the id is None for a print you deleted."""
         uid = job_uid(payload)
         with self.db.session() as s:
             job = s.execute(select(Job).where(Job.printer_id == printer_id, Job.remote_uid == uid)).scalar_one_or_none()
+            if job is None and s.get(DeletedJob, (printer_id, uid)) is not None:
+                return None, False
             created = job is None
             if job is None:
                 job = Job(printer_id=printer_id, remote_uid=uid, filename=payload.get("filename") or "unknown",
                           start_time=to_float(payload.get("start_time")) or now())
                 s.add(job)
+            before = (job.status, job.end_time, job.print_duration)
             apply_history_payload(job, payload)
+            changed = before != (job.status, job.end_time, job.print_duration)
             s.commit()
-            return job.id, created
+            return job.id, created or changed or job.status == "in_progress" or job.archive_state == "pending"
+
+    def _upsert_many(self, printer_id: int, payloads: list[dict[str, Any]]) -> list[tuple[int, dict[str, Any]]]:
+        """Insert or update many history entries in one transaction. Returns the
+        (job id, entry) pairs that need processing, in the order given."""
+        out: list[tuple[int, dict[str, Any]]] = []
+        with self.db.session() as s:
+            existing = {job.remote_uid: job for job in s.execute(select(Job).where(Job.printer_id == printer_id)).scalars()}
+            deleted = set(s.execute(select(DeletedJob.remote_uid).where(DeletedJob.printer_id == printer_id)).scalars())
+            pending: list[tuple[Job, dict[str, Any], bool]] = []
+            for payload in payloads:
+                uid = job_uid(payload)
+                job = existing.get(uid)
+                if job is None and uid in deleted:
+                    continue  # deleted by you: don't import it again
+                created = job is None
+                if job is None:
+                    job = Job(printer_id=printer_id, remote_uid=uid, filename=payload.get("filename") or "unknown",
+                              start_time=to_float(payload.get("start_time")) or now())
+                    s.add(job)
+                    existing[uid] = job
+                before = (job.status, job.end_time, job.print_duration)
+                apply_history_payload(job, payload)
+                changed = before != (job.status, job.end_time, job.print_duration)
+                needs_work = created or changed or job.status == "in_progress" or job.archive_state == "pending"
+                pending.append((job, payload, needs_work))
+            s.commit()
+            out = [(job.id, payload) for job, payload, needs_work in pending if needs_work]
+        return out
+
+    def delete_jobs(self, job_ids: list[int]) -> tuple[int, int]:
+        """Delete prints for good: remembered so history sync never imports them again.
+        Returns (deleted, bytes freed on disk)."""
+        if not job_ids:
+            return 0, 0
+        with self.db.session() as s:
+            before = s.execute(select(func.coalesce(func.sum(StoredFile.stored_size), 0))).scalar_one()
+            deleted = 0
+            for job in s.execute(select(Job).where(Job.id.in_(job_ids))).scalars():
+                if job.printer_id is not None and s.get(DeletedJob, (job.printer_id, job.remote_uid)) is None:
+                    s.add(DeletedJob(printer_id=job.printer_id, remote_uid=job.remote_uid, filename=job.filename))
+                s.delete(job)
+                deleted += 1
+            s.commit()
+            self.ctx.store.collect_garbage(s)
+            after = s.execute(select(func.coalesce(func.sum(StoredFile.stored_size), 0))).scalar_one()
+        for job_id in job_ids:
+            self.ctx.bus.publish("job_deleted", {"job_id": job_id})
+        return deleted, int(before - after)
 
     def _mark_lost(self, printer_id: int, remote_job_id: str) -> None:
         with self.db.session() as s:
