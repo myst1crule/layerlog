@@ -4,6 +4,7 @@ import { api, type Category, type CategoryList, type Folder, type JobBrief, type
 import { CategorySelect, categoryPath, descendants } from "../components/CategorySelect";
 import { Icon } from "../components/Icon";
 import { ModelFilesPanel } from "../components/ModelFiles";
+import { PartsPanel } from "../components/Parts";
 import { SuggestionsPanel } from "../components/Suggestions";
 import { jobDuration } from "../components/JobCard";
 import { PartsMeter } from "../components/Parts";
@@ -70,6 +71,7 @@ export default function LibraryPage() {
     | { type: "move"; items: Item[] }
     | { type: "tags"; items: Item[] }
     | { type: "tag"; tag: TagInfo }
+    | { type: "combine"; items: Item[] }
     | null
   >(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -401,6 +403,15 @@ export default function LibraryPage() {
                 <Icon name="tag" size={14} /> Tags…
               </button>
             )}
+            {selectedItems.some((i) => i.kind !== "folder") && (
+              <button
+                className="btn btn-sm"
+                title="Link these as parts of one project, with a checklist of everything to print"
+                onClick={() => setModal({ type: "combine", items: selectedItems.filter((i) => i.kind !== "folder") })}
+              >
+                <Icon name="layers" size={14} /> Combine…
+              </button>
+            )}
             <button className="btn btn-sm btn-ghost" onClick={() => setSelected(new Set())}>
               Clear
             </button>
@@ -408,6 +419,7 @@ export default function LibraryPage() {
         )}
 
         {listing.error && <ErrorBox message={listing.error} onRetry={listing.reload} />}
+        {loc?.type === "model" && <PartsPanel projectId={loc.model!.id} hideEmpty />}
         {loc?.type === "model" && <ModelFilesPanel projectId={loc.model!.id} deps={[live.projectsVersion]} />}
         {loc?.type === "uncategorized" && <SuggestionsPanel categories={categories.data?.categories ?? []} />}
         {loc?.type === "category" && <SuggestionsPanel categories={categories.data?.categories ?? []} folderId={loc.category!.id} />}
@@ -502,6 +514,19 @@ export default function LibraryPage() {
       )}
       {modal?.type === "edit-category" && (
         <CategoryModal categories={cats} category={modal.category} parent={modal.category.parent_id} onClose={() => setModal(null)} onSaved={() => (categories.reload(), listing.reload())} />
+      )}
+      {modal?.type === "combine" && (
+        <CombineModal
+          categories={cats}
+          items={modal.items}
+          folder={loc?.type === "category" ? loc.category!.id : null}
+          onClose={() => setModal(null)}
+          onDone={(projectId) => {
+            setModal(null);
+            setSelected(new Set());
+            go({ m: String(projectId) });
+          }}
+        />
       )}
       {modal?.type === "move" && (
         <MoveModal
@@ -1104,6 +1129,141 @@ function CategoryModal({ categories, category, parent, onClose, onSaved }: { cat
           ))}
         </div>
       </div>
+    </Modal>
+  );
+}
+
+/** "Jewelry box", "jewelry_box_lid" -> "Jewelry box": the leading words two names share, else the first name. */
+function suggestProjectName(items: Item[]): string {
+  const names = items.map(itemName);
+  const words = names.map((n) => n.replace(/[_-]+/g, " ").trim().split(/\s+/).filter(Boolean));
+  let best: string[] = [];
+  for (let a = 0; a < words.length; a++) {
+    for (let b = a + 1; b < words.length; b++) {
+      const run: string[] = [];
+      while (run.length < Math.min(words[a].length, words[b].length) && words[a][run.length].toLowerCase() === words[b][run.length].toLowerCase()) {
+        run.push(words[a][run.length]);
+      }
+      if (run.length > best.length) best = run;
+    }
+  }
+  const name = (best.length ? best : (words[0] ?? [])).join(" ");
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+function CombineModal({
+  categories,
+  items,
+  folder,
+  onClose,
+  onDone,
+}: {
+  categories: Category[];
+  items: Item[];
+  folder: number | null;
+  onClose: () => void;
+  onDone: (projectId: number) => void;
+}) {
+  const toast = useToast();
+  const projects = useApi<ProjectBrief[]>("/projects");
+  const selectedModels = items.flatMap((i) => (i.kind === "model" ? [i.model] : []));
+  // One selected model already has parts (the jewelry box, plus a newly printed insert)? Add to it.
+  const multiPart = selectedModels.filter((m) => (m.parts_total ?? 0) > 0);
+  const [mode, setMode] = useState<"new" | "existing">(multiPart.length === 1 ? "existing" : "new");
+  const [name, setName] = useState(() => suggestProjectName(items));
+  const [target, setTarget] = useState<number | null>((multiPart[0] ?? selectedModels[0])?.id ?? null);
+  // Default folder: the one being viewed, else the one all the items share, else Uncategorized.
+  const [category, setCategory] = useState<number | null>(() => {
+    if (folder !== null) return folder;
+    const folders = new Set(items.map((i) => (i.kind === "model" ? i.model.category_id : i.kind === "print" ? i.print.effective_category_id : null)));
+    folders.delete(null);
+    return folders.size === 1 ? [...folders][0] : null;
+  });
+  const [busy, setBusy] = useState(false);
+  const others = (projects.data ?? []).filter((p) => !selectedModels.some((m) => m.id === p.id));
+  const ready = mode === "new" ? name.trim().length > 0 : target !== null;
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const payload = payloadOf(items);
+      const body = mode === "new" ? { ...payload, name: name.trim(), category_id: category } : { ...payload, into: target };
+      const res = await api.post<{ project_id: number }>("/library/combine", body);
+      toast(mode === "new" ? `Created “${name.trim()}” with ${items.length} part${items.length === 1 ? "" : "s"}` : "Added to the project", "success");
+      onDone(res.project_id);
+    } catch (err) {
+      toast((err as Error).message, "error");
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title="Combine into project"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={!ready || busy} onClick={submit}>
+            {busy ? "Combining…" : "Combine"}
+          </button>
+        </>
+      }
+    >
+      <p className="muted small" style={{ margin: 0 }}>
+        Each of these becomes a <strong>part</strong> of one project, bringing its prints and files. Opening the project shows a checklist of
+        everything to print: done, failed or still to go. You can add parts you haven't printed yet.
+      </p>
+      <div className="combine-items">
+        {items.map((i) => (
+          <span key={i.key} className="chip">
+            <Icon name={i.kind === "model" ? "projects" : "layers"} size={13} /> {itemName(i)}
+          </span>
+        ))}
+      </div>
+      <div className="segmented" style={{ alignSelf: "flex-start" }}>
+        <button className={mode === "new" ? "active" : ""} onClick={() => setMode("new")}>
+          New project
+        </button>
+        <button className={mode === "existing" ? "active" : ""} onClick={() => setMode("existing")}>
+          Add to an existing one
+        </button>
+      </div>
+      {mode === "new" ? (
+        <>
+          <label className="field">
+            <span>Project name</span>
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Jewelry box" autoFocus />
+          </label>
+          <label className="field">
+            <span>Folder</span>
+            <CategorySelect categories={categories} value={category} onChange={setCategory} />
+          </label>
+        </>
+      ) : (
+        <label className="field">
+          <span>Project</span>
+          <select className="select" value={target ?? ""} onChange={(e) => setTarget(e.target.value ? Number(e.target.value) : null)}>
+            <option value="">Choose a project…</option>
+            {selectedModels.length > 0 && (
+              <optgroup label="Selected">
+                {selectedModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            <optgroup label="All projects">
+              {others.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </label>
+      )}
     </Modal>
   );
 }

@@ -5,16 +5,16 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, selectinload
 
-from ..models import Job, JobSettings, ModelFile, Part, Project, StoredFile
+from ..models import Job, JobPart, JobSettings, ModelFile, Part, Project, StoredFile
 from ..parsers.mesh import MeshError, stl_stats, threemf_to_stl
 from ..parsers.threemf import parse_3mf
 from ..storage import guess_mime
-from ..util import (basename, display_stem, is_generic_stem, name_variants, normalize_key, now, object_key,
+from ..util import (basename, display_stem, is_generic_stem, model_stem, name_variants, normalize_key, now, object_key,
                     object_stem, pretty_name)
 from .lineage import job_model_stem
 
@@ -236,6 +236,97 @@ class ProjectService:
             s.flush()
             self.ctx.parts.reassign_project(s, target_id)
             s.commit()
+
+    def combine(self, *, project_ids: list[int], job_ids: list[int], name: str | None = None,
+                into: int | None = None, category_id: int | None | Literal["infer"] = "infer") -> int:
+        """Make one multi-part project out of models and/or single prints (a jewelry box, its
+        lid, the hinge pins): each becomes a part of it, bringing its prints and files along.
+        Parts remember the names their prints went by, so reprints are credited to them.
+        Returns the project's id."""
+        from .parts import object_counts, part_key, part_name
+
+        with self.ctx.db.session() as s:
+            projects = [p for p in (s.get(Project, i) for i in dict.fromkeys(project_ids)) if p is not None]
+            jobs = [j for j in (s.get(Job, i) for i in dict.fromkeys(job_ids)) if j is not None]
+            if not projects and not jobs:
+                raise ValueError("nothing to combine")
+            if into is not None:
+                target = s.get(Project, into)
+                if target is None:
+                    raise LookupError("project not found")
+            else:
+                if not (name or "").strip():
+                    raise ValueError("a name is needed for the new project")
+                folders = {p.category_id for p in projects}
+                folders |= {j.category_id or (j.project.category_id if j.project else None) for j in jobs}
+                folders.discard(None)  # uncategorized items don't outvote the folder the others share
+                folder = category_id if category_id != "infer" else (next(iter(folders)) if len(folders) == 1 else None)
+                target = Project(name=name.strip()[:200], match_keys=[normalize_key(name)], category_id=folder)
+                s.add(target)
+                s.flush()
+            target_id = target.id
+            target_folder = target.category_id  # merge() below would fill an empty one from a source
+            parts = list(s.execute(select(Part).where(Part.project_id == target_id)).scalars())
+            owner = {k: p for p in parts for k in (p.match_keys or []) + [part_key(p.name)] if k}
+            had_parts = bool(parts)
+
+            def add_part(label: str, prints: list[Job], extra_keys: set[str] = frozenset()) -> None:
+                keys = {k for j in prints for k in object_counts(j)} | set(extra_keys) | {part_key(label)}
+                keys.discard("")
+                copies = max((sum(object_counts(j).values()) for j in prints), default=1)
+                part = next((owner[k] for k in sorted(keys) if k in owner), None)
+                if part is None:
+                    part = Part(project_id=target_id, name=part_name(label)[:300], quantity=max(1, copies),
+                                sort_order=len(parts))
+                    s.add(part)
+                    parts.append(part)
+                else:
+                    part.quantity = max(part.quantity, copies)
+                part.match_keys = sorted(set(part.match_keys or []) | keys)
+                for k in keys:
+                    owner.setdefault(k, part)
+
+            if into is not None and not had_parts:  # the project's own prints become a part too
+                own = list(s.execute(select(Job).where(Job.project_id == target_id)).scalars())
+                if own:
+                    add_part(target.name, own, project_keys(target))
+            sources = [p for p in projects if p.id != target_id]
+            for project in sources:
+                if s.execute(select(Part.id).where(Part.project_id == project.id).limit(1)).first():
+                    continue  # already a multi-part model: its parts move over as they are
+                add_part(project.name, list(s.execute(select(Job).where(Job.project_id == project.id)).scalars()),
+                         project_keys(project))
+            source_ids = {p.id for p in sources}
+            left_behind: set[int] = set()
+            for job in jobs:
+                if job.project_id == target_id or job.project_id in source_ids:
+                    continue
+                if job.project_id is not None:
+                    left_behind.add(job.project_id)
+                add_part(job.title or model_stem(job.filename), [job])
+                stem = normalize_key(model_stem(job.filename))
+                if len(stem) >= 3:  # reprints of this G-code find the project
+                    target.match_keys = sorted(set(target.match_keys or []) | {stem})
+                s.execute(delete(JobPart).where(JobPart.job_id == job.id))
+                job.project_id, job.project_file_id, job.link_source, job.parts_locked = target_id, None, "manual", False
+            target.updated_at = now()
+            s.flush()
+            for old_id in left_behind:  # an automatic model left with nothing in it goes away
+                old = s.get(Project, old_id)
+                if old is not None and old.auto_created and not old.files and not s.execute(
+                        select(Job.id).where(Job.project_id == old_id).limit(1)).first():
+                    s.delete(old)
+            s.commit()
+        for source_id in sorted(source_ids):
+            self.merge(source_id, target_id)
+        with self.ctx.db.session() as s:
+            target = s.get(Project, target_id)
+            if target is not None:
+                target.category_id = target_folder
+            self.ctx.parts.reassign_project(s, target_id)
+            s.commit()
+        self.ctx.duplicates.invalidate()
+        return target_id
 
     # -- linking prints to projects ------------------------------------------------------
 

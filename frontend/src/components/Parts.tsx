@@ -33,7 +33,8 @@ export function PartsMeter({ done, total, compact }: { done: number; total: numb
 }
 
 /** Parts checklist on a project page. */
-export function PartsPanel({ projectId }: { projectId: number }) {
+/** The parts checklist. ``hideEmpty``: render nothing for a model without parts (the Library). */
+export function PartsPanel({ projectId, hideEmpty }: { projectId: number; hideEmpty?: boolean }) {
   const live = useLive();
   const toast = useToast();
   const { data, setData, reload } = useApi<PartsResponse>(`/projects/${projectId}/parts`, [live.projectsVersion, live.jobsVersion]);
@@ -62,6 +63,7 @@ export function PartsPanel({ projectId }: { projectId: number }) {
   };
 
   if (data.parts.length === 0) {
+    if (hideEmpty) return null;
     return (
       <section className="panel parts-empty">
         <div>

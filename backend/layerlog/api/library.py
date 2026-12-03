@@ -7,6 +7,7 @@ reprints - in one go, while single prints can still be moved somewhere else.
 
 from __future__ import annotations
 
+import asyncio
 from collections import defaultdict
 from typing import Any
 
@@ -317,6 +318,31 @@ class Selection(BaseModel):
 
 class MoveIn(Selection):
     category_id: int | None = None
+
+
+class CombineIn(Selection):
+    name: str | None = Field(None, max_length=200)  # a new project...
+    into: int | None = None  # ...or an existing one
+    category_id: int | None = None  # folder for a new project (default: the items' common folder)
+
+
+@router.post("/library/combine")
+async def combine_items(body: CombineIn, ctx: AppContext = Depends(get_ctx)):
+    """Link models and/or prints into one multi-part project: each becomes a part of it."""
+    if not body.jobs and not body.projects:
+        raise HTTPException(400, "Select at least one model or print")
+    if body.into is None and not (body.name or "").strip():
+        raise HTTPException(400, "Give the project a name, or pick an existing one")
+    try:
+        project_id = await asyncio.to_thread(ctx.projects.combine, project_ids=body.projects, job_ids=body.jobs,
+                                             name=body.name, into=body.into, category_id=body.category_id if "category_id" in body.model_fields_set else "infer")
+    except LookupError as exc:
+        raise not_found(str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    ctx.bus.publish("projects_changed", {"project_id": project_id})
+    ctx.bus.publish("library_changed", {})
+    return {"project_id": project_id}
 
 
 class TagEditIn(Selection):
