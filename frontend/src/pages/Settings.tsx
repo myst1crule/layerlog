@@ -54,7 +54,10 @@ export default function SettingsPage() {
                 <Icon name="folder" size={14} /> {status.data.pending} waiting
               </Link>
               <Link className="btn btn-sm" to="/duplicates" title="Models you seem to have twice (found on this server, no AI)">
-                <Icon name="link" size={14} /> {status.data.duplicates} possible duplicate{status.data.duplicates === 1 ? "" : "s"}
+                <Icon name="link" size={14} />{" "}
+                {status.data.duplicates === null
+                  ? "Checking for duplicates…"
+                  : `${status.data.duplicates} possible duplicate${status.data.duplicates === 1 ? "" : "s"}`}
               </Link>
             </div>
           )}

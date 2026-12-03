@@ -233,6 +233,7 @@ def test_new_models_are_handled_in_the_background(claude, monkeypatch):
 
     monkeypatch.setattr(organize, "SETTLE_SECONDS", 0)
     monkeypatch.setattr(organize, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(organize, "MIN_PASS_SECONDS", 0)
     api, fake = claude
     calibration, _printer = library(api)
     api.patch("/api/settings/organize", json={"mode": "auto", "rules": [{"keywords": ["benchy"], "category_id": calibration}]})
@@ -259,6 +260,7 @@ def test_backlog_goes_in_batches_within_the_monthly_limit(claude, monkeypatch):
 
     monkeypatch.setattr(organize, "SETTLE_SECONDS", 0)
     monkeypatch.setattr(organize, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(organize, "MIN_PASS_SECONDS", 0)
     api, fake = claude
     ids = [model(api, f"Widget {n}") for n in range(15)]
     wait_for(lambda: all(api.get("/api/organize/suggestions", params={"project_id": i}).json() for i in ids),
@@ -282,6 +284,7 @@ def test_new_subfolder_suggests_moves_but_never_moves(claude, monkeypatch):
     import layerlog.services.organize as organize
 
     monkeypatch.setattr(organize, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(organize, "MIN_PASS_SECONDS", 0)
     api, fake = claude
     _calibration, printer = library(api)
     api.patch("/api/settings/organize", json={"mode": "auto", "auto_threshold": 0.7})

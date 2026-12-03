@@ -248,7 +248,7 @@ export interface OrganizeStatus {
   last_run: number | null;
   pending: number;
   pending_new: number;
-  duplicates: number;
+  duplicates: number | null; // null until the first background scan has finished
   moves: { folder: { id: number; path: CategoryRef[] }; count: number }[];
   claude_ready: boolean;
   claude_unavailable: string | null;
@@ -552,8 +552,8 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const init: RequestInit = { method, headers: {} };
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const init: RequestInit = { method, headers: {}, signal };
   if (body instanceof FormData) {
     init.body = body;
   } else if (body !== undefined) {
@@ -586,7 +586,7 @@ export function qs(params: Record<string, string | number | boolean | null | und
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>("GET", path),
+  get: <T>(path: string, signal?: AbortSignal) => request<T>("GET", path, undefined, signal),
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, body ?? {}),
   patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),

@@ -51,6 +51,10 @@ class Database:
         self.engine = create_engine(
             f"sqlite:///{path}",
             connect_args={"check_same_thread": False, "timeout": 30},
+            # SQLite in WAL mode serves many readers at once; a small pool is what runs out first
+            # when several slow requests overlap (the default is 5 + 10)
+            pool_size=10,
+            max_overflow=40,
         )
 
         @event.listens_for(self.engine, "connect")

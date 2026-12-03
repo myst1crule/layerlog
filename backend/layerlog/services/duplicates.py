@@ -18,6 +18,7 @@ import io
 import logging
 import threading
 import time
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -36,6 +37,8 @@ SAME_THUMB_DISTANCE = 4  # differing bits (of 64) for "the same picture", togeth
 SAME_NAME_OVERLAP = 0.3
 LIKELY_NAME_OVERLAP = 0.8
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"}
+MAX_BUCKET = 300  # a word, mesh or thumbnail byte shared by more models than this is too common to pair on
+HASHES_PER_SCAN = 500
 
 
 def dhash(data: bytes) -> int | None:
@@ -82,40 +85,149 @@ def _mesh_key(info: dict | None) -> tuple | None:
     return int(mesh["triangles"]), tuple(sorted(round(float(v), 1) for v in mesh["size"]))
 
 
+def match_pairs(names: dict[int, str], files: dict[int, list[str]], meshes: dict[int, dict[tuple, Any]],
+                hashes: dict[int, int | None], dismissed: set[tuple[int, int]], exhaustive: bool = False) -> list[Pair]:
+    """Apply the duplicate rules. Only pairs that share something (a mesh, a thumbnail byte or a
+    name word) can match, so those are the only ones compared: fast for thousands of models.
+    ``exhaustive`` compares every pair (for tests)."""
+    ids = sorted(names)
+    words = {pid: set(tokenize(" ".join([names[pid], *files.get(pid, [])]))) for pid in ids}
+    if exhaustive:
+        candidates = {(a, b) for i, a in enumerate(ids) for b in ids[i + 1:]}
+    else:
+        buckets: dict[tuple, list[int]] = defaultdict(list)
+        for pid in ids:
+            for key in meshes.get(pid, {}):
+                buckets[("mesh", key)].append(pid)
+            h = hashes.get(pid)
+            if h is not None:
+                # two hashes within 7 bits of each other share at least one of their 8 bytes
+                for k in range(8):
+                    buckets[("thumb", k, (h >> (8 * k)) & 0xFF)].append(pid)
+            for word in words[pid]:
+                buckets[("word", word)].append(pid)
+        candidates = set()
+        for members in buckets.values():
+            if 1 < len(members) <= MAX_BUCKET:  # a word in hundreds of names says nothing
+                for i, a in enumerate(members):
+                    for b in members[i + 1:]:
+                        if a != b:
+                            candidates.add((a, b) if a < b else (b, a))
+    pairs: list[Pair] = []
+    for a, b in sorted(candidates):
+        if (a, b) in dismissed:
+            continue
+        ma, mb = set(meshes.get(a, {})), set(meshes.get(b, {}))
+        shared = ma & mb
+        # most of the meshes must match: two kits that merely share one common part aren't copies
+        if shared and len(shared) >= 0.5 * min(len(ma), len(mb)):
+            mesh = meshes[a][min(shared)]
+            size = " × ".join(f"{v:g}" for v in mesh["size"])
+            pairs.append(Pair(a, b, "same", f"Identical mesh ({mesh['triangles']:,} triangles, {size} mm)."))
+            continue
+        ha, hb = hashes.get(a), hashes.get(b)
+        distance = (ha ^ hb).bit_count() if ha is not None and hb is not None else None
+        wa, wb = words[a], words[b]
+        overlap = len(wa & wb) / len(wa | wb) if wa and wb else 0.0
+        if distance is not None and distance <= SAME_THUMB_DISTANCE and overlap >= SAME_NAME_OVERLAP:
+            pairs.append(Pair(a, b, "same", "The thumbnails match and the names are alike."))
+        elif distance == 0:
+            pairs.append(Pair(a, b, "likely", "The thumbnails are identical."))
+        elif overlap >= LIKELY_NAME_OVERLAP and min(len(wa), len(wb)) >= 2:
+            pairs.append(Pair(a, b, "likely", "The names are almost the same."))
+    pairs.sort(key=lambda p: (p.kind != "same", p.a, p.b))
+    return pairs
+
+
 class DuplicateFinder:
+    """Scans run one at a time in the background; web requests only ever read the last result
+    (a request must never wait for a scan: that once used up the database connections)."""
+
     def __init__(self, ctx: "AppContext") -> None:
         self.ctx = ctx
-        self._lock = threading.Lock()
-        self._cache: tuple[float, list[Pair]] | None = None
+        self._scan_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._cache: tuple[float, int, list[Pair]] | None = None  # (when, generation, pairs)
+        self._generation = 0  # bumped by every change; a scan started earlier isn't current
+        self._running = False
 
     def invalidate(self) -> None:
-        self._cache = None
+        """Something changed: the last result is shown until the next scan replaces it."""
+        with self._state_lock:
+            self._generation += 1
+        self.refresh_soon()
+
+    def cached_pairs(self) -> list[Pair] | None:
+        return self._cache[2] if self._cache else None
+
+    def cached_count(self) -> int | None:
+        return len(self._cache[2]) if self._cache else None
+
+    def _fresh(self) -> bool:
+        cache = self._cache
+        return bool(cache) and cache[1] == self._generation and time.monotonic() - cache[0] < CACHE_SECONDS
+
+    def refresh_soon(self) -> None:
+        """Start a background scan unless the result is fresh or one is already running."""
+        with self._state_lock:
+            if self._fresh() or self._running:
+                return
+            self._running = True
+        threading.Thread(target=self._refresh, name="duplicates", daemon=True).start()
+
+    def _refresh(self) -> None:
+        try:
+            self._scan()
+        except Exception:
+            log.exception("duplicate scan failed")
+        finally:
+            with self._state_lock:
+                self._running = False
+
+    def find(self) -> list[Pair]:
+        """The current pairs, scanning now if needed (for the Duplicates page; call it from a
+        worker thread that isn't holding a database session)."""
+        if self._fresh():
+            return self._cache[2]
+        return self._scan()
+
+    def _scan(self) -> list[Pair]:
+        with self._scan_lock:
+            if self._fresh():
+                return self._cache[2]
+            generation = self._generation
+            pairs = self._find()
+            self._cache = (time.monotonic(), generation, pairs)
+            return pairs
 
     def _hashes(self, file_ids: set[int]) -> dict[int, int | None]:
-        """Thumbnail hashes, computing (and storing) the ones not seen before."""
+        """Thumbnail hashes. New ones are computed with no transaction open (decoding images is
+        the slow part), then stored in one short write; at most HASHES_PER_SCAN per scan."""
         with self.ctx.db.session() as s:
             known = {row.file_id: row.dhash for row in s.execute(
                 select(ImageHash).where(ImageHash.file_id.in_(file_ids))).scalars()}
-            for file_id in file_ids - set(known):
-                blob = s.get(StoredFile, file_id)
-                value = None
-                if blob is not None and blob.mime in IMAGE_TYPES and blob.size < 5_000_000:
-                    try:
-                        value = dhash(self.ctx.store.read_bytes(blob))
-                    except OSError:
-                        value = None
-                known[file_id] = _signed(value) if value is not None else None
-                s.add(ImageHash(file_id=file_id, dhash=known[file_id]))
-            s.commit()
+            todo = sorted(file_ids - set(known))[:HASHES_PER_SCAN]
+            blobs = {b.id: b for b in s.execute(select(StoredFile).where(StoredFile.id.in_(todo))).scalars()}
+        new: dict[int, int | None] = {}
+        for file_id in todo:
+            blob = blobs.get(file_id)
+            value = None
+            if blob is not None and blob.mime in IMAGE_TYPES and blob.size < 5_000_000:
+                try:
+                    value = dhash(self.ctx.store.read_bytes(blob))
+                except OSError:
+                    value = None
+            new[file_id] = _signed(value) if value is not None else None
+        if new:
+            with self.ctx.db.session() as s:
+                for file_id, value in new.items():
+                    s.merge(ImageHash(file_id=file_id, dhash=value))
+                s.commit()
+            if len(todo) < len(file_ids - set(known)):
+                with self._state_lock:  # more pictures to fingerprint: scan again soon
+                    self._generation += 1
+        known.update(new)
         return {k: (_unsigned(v) if v is not None else None) for k, v in known.items()}
-
-    def find(self) -> list[Pair]:
-        with self._lock:
-            if self._cache and time.monotonic() - self._cache[0] < CACHE_SECONDS:
-                return self._cache[1]
-            pairs = self._find()
-            self._cache = (time.monotonic(), pairs)
-            return pairs
 
     def _find(self) -> list[Pair]:
         with self.ctx.db.session() as s:
@@ -126,39 +238,14 @@ class DuplicateFinder:
                 if key:
                     meshes.setdefault(project_id, {})[key] = info["mesh"]
             dismissed = {(row.a, row.b) for row in s.execute(select(NotDuplicate)).scalars()}
-        hashes = self._hashes({p.thumbnail_file_id for p in profiles.values() if p.thumbnail_file_id})
-        ids = sorted(profiles)
-        words = {pid: set(tokenize(" ".join([profiles[pid].name, *profiles[pid].files]))) for pid in ids}
-        pairs: list[Pair] = []
-        for i, a in enumerate(ids):
-            for b in ids[i + 1:]:
-                if (a, b) in dismissed:
-                    continue
-                ma, mb = set(meshes.get(a, {})), set(meshes.get(b, {}))
-                shared = ma & mb
-                # most of the meshes must match: two kits that merely share one common part aren't copies
-                if shared and len(shared) >= 0.5 * min(len(ma), len(mb)):
-                    mesh = meshes[a][next(iter(shared))]
-                    size = " × ".join(f"{v:g}" for v in mesh["size"])
-                    pairs.append(Pair(a, b, "same", f"Identical mesh ({mesh['triangles']:,} triangles, {size} mm)."))
-                    continue
-                ha, hb = hashes.get(profiles[a].thumbnail_file_id), hashes.get(profiles[b].thumbnail_file_id)
-                distance = (ha ^ hb).bit_count() if ha is not None and hb is not None else None
-                wa, wb = words[a], words[b]
-                overlap = len(wa & wb) / len(wa | wb) if wa and wb else 0.0
-                if distance is not None and distance <= SAME_THUMB_DISTANCE and overlap >= SAME_NAME_OVERLAP:
-                    pairs.append(Pair(a, b, "same", "The thumbnails match and the names are alike."))
-                elif distance == 0:
-                    pairs.append(Pair(a, b, "likely", "The thumbnails are identical."))
-                elif overlap >= LIKELY_NAME_OVERLAP and min(len(wa), len(wb)) >= 2:
-                    pairs.append(Pair(a, b, "likely", "The names are almost the same."))
-        pairs.sort(key=lambda p: (p.kind != "same", p.a, p.b))
-        return pairs
-
-    def twins(self, project_id: int) -> list[int]:
-        """Models that are the same as this one."""
-        return [p.b if p.a == project_id else p.a for p in self.find()
-                if p.kind == "same" and project_id in (p.a, p.b)]
+        thumbs = self._hashes({p.thumbnail_file_id for p in profiles.values() if p.thumbnail_file_id})
+        return match_pairs(
+            {pid: p.name for pid, p in profiles.items()},
+            {pid: p.files for pid, p in profiles.items()},
+            meshes,
+            {pid: thumbs.get(p.thumbnail_file_id) for pid, p in profiles.items() if p.thumbnail_file_id},
+            dismissed,
+        )
 
     def dismiss(self, a: int, b: int) -> None:
         a, b = sorted((a, b))
