@@ -583,7 +583,7 @@ textarea {
 
 .form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); /* columns may shrink below their fields' natural width */
   gap: 14px;
 }
 
@@ -593,7 +593,7 @@ textarea {
 
 @media (max-width: 600px) {
   .form-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .form-grid .span-2 {
@@ -2072,16 +2072,23 @@ textarea {
   position: fixed;
   inset: 0;
   z-index: 100;
-  display: grid;
-  place-items: center;
+  display: flex;
   padding: 20px;
+  /* if the dialog doesn't fit (small phone, keyboard open), scroll the backdrop to reach it all */
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: rgba(5, 6, 8, 0.6);
   backdrop-filter: blur(3px);
 }
 
 .modal {
   width: min(560px, 100%);
+  min-width: 0; /* never wider than the screen, whatever the content */
+  margin: auto; /* centred when it fits, scrollable from the top when it doesn't */
+  /* dvh: the height actually visible on phones (100vh includes the space under the browser's toolbars) */
   max-height: calc(100vh - 40px);
+  max-height: calc(100dvh - 40px);
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -2115,6 +2122,31 @@ textarea {
   gap: 8px;
   padding: 12px 18px;
   border-top: 1px solid var(--border);
+}
+
+@media (max-width: 600px) {
+  /* phones: the dialog is a sheet that scrolls like a page, buttons always in reach */
+  .modal-backdrop {
+    padding: 12px 8px 0; /* no bottom padding: the pinned buttons sit flush with the screen edge */
+  }
+
+  .modal {
+    max-height: none;
+    margin: 0 auto auto;
+  }
+
+  .modal-body {
+    overflow: visible;
+  }
+
+  .modal-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    background: var(--surface);
+    border-radius: 0 0 14px 14px;
+  }
 }
 
 .toasts {
